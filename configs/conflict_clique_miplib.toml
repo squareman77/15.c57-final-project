@@ -1,0 +1,23 @@
+name = "conflict_clique_miplib_small"
+description = "Conflict-clique cuts versus no-user-cut and Gurobi baselines on the configured small MIPLIB set."
+
+strategies = ["backend", "none", "conflict_clique"]
+branching = ["default"]
+seeds = [0]
+time_limit = 60
+baseline = "none"
+reference = "backend"
+
+[solver]
+Threads = 1
+MIPGap = 1e-4
+
+[cut_options]
+root_rounds = 10
+max_cuts_per_round = 50
+node_cuts_until = 0
+
+[[scenarios]]
+family = "miplib"
+names = ["gen-ip002", "gen-ip054", "pk1", "neos5", "timtab1", "glass4", "mas74", "mas76",
+         "neos-911970", "n5-3"]

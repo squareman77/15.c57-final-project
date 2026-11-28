@@ -10,6 +10,13 @@ python run.py validate my_idea
 
 ## Cut generators
 
+`aggregation_mir` is a general-purpose root separator. It applies mixed-integer
+rounding to active original rows and nonnegative two-row aggregations, using
+finite variable bounds to shift or complement variables. Candidates with
+remaining nonzero coefficients on free variables are skipped. It is heuristic:
+the cut family is general, but a particular instance may produce no violated
+cuts.
+
 ```python
 from branchcut.api import Cut, CutGenerator, SeparationContext
 
@@ -73,3 +80,8 @@ Gurobi has no branching callback, so rules are static: a variable selection stra
 5. **Correct**: the optimum matches Gurobi with its own cuts on knapsack, set-cover and facility-location instances (the last one mixed-integer).
 
 Branching rules must produce priorities Gurobi accepts and the correct optimum.
+
+Domain-specific cut generators may provide a static `validation_example()` method
+that returns `(MatrixProblem, relaxation_point)`. The validation gate uses it to
+exercise the cut on a representative small structure in addition to its standard
+knapsack, set-cover and facility-location cases.
