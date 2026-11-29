@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import gzip
 import shutil
 import subprocess
 import urllib.error
@@ -48,8 +49,17 @@ def fetch(names, directory: str | Path, overwrite: bool = False, progress=print)
     return paths
 
 
-def instance(name: str, directory: str | Path) -> Instance:
-    path = Path(directory) / f"{name}.mps.gz"
+def instance(name: str, directory: str | Path, family: str = "miplib") -> Instance:
+    directory = Path(directory)
+    path = directory / f"{name}.mps"
+    compressed = directory / f"{name}.mps.gz"
     if not path.exists():
-        raise FileNotFoundError(f"{path} is missing; download it with: python run.py fetch-miplib {name}")
-    return Instance(name, "miplib", "miplib2017", str(path))
+        if not compressed.exists():
+            raise FileNotFoundError(
+                f"{compressed} is missing; download it with: python run.py fetch-miplib {name}"
+            )
+        temporary = path.with_suffix(".mps.part")
+        with gzip.open(compressed, "rb") as source, temporary.open("wb") as target:
+            shutil.copyfileobj(source, target)
+        temporary.replace(path)
+    return Instance(name, family, "miplib2017", str(path))

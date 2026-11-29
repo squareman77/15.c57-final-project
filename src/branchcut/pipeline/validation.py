@@ -23,10 +23,13 @@ import itertools
 import tempfile
 import traceback
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import numpy as np
 
-from branchcut.core.types import RunResult
+from branchcut.core.problem import write_mps
+from branchcut.core.cuts import SeparationContext
+from branchcut.core.types import Instance, RunResult
 from branchcut.pipeline.registry import Registry, resolve_branching
 from branchcut.scenarios.generators import generate
 from branchcut.solver import GurobiSolver, RunSpec
@@ -172,6 +175,34 @@ def validate_generator(name: str, registry: Registry, solver: GurobiSolver, *,
             if not _same(r.objective, z):
                 small_bad.append(f"{inst.name}: {_fmt(r.objective)} vs {z:.6g}")
             n_points += len(feas)
+
+        example_factory = getattr(cls, "validation_example", None)
+        if callable(example_factory):
+            problem, point = example_factory()
+            feas = enumerate_feasible(problem)
+            values = feas @ problem.objective
+            z = float(values.max() if problem.maximize else values.min())
+            probe = cls()
+            probe.prepare(problem, seed)
+            example_cuts = list(probe.separate(SeparationContext(point, problem, "node")) or [])
+            if not example_cuts:
+                small_bad.append(f"{name}_validation: no cut at the declared fractional point")
+            for cut in example_cuts:
+                n_cuts += 1
+                n_invalid += bool(np.any(cut.violation(feas) > TOL))
+                n_nonsep += bool(cut.violation(point) <= TOL)
+
+            example_path = Path(tmp) / f"{name}_validation.mps"
+            write_mps(problem, example_path, name=f"{name}_validation")
+            inst = Instance(f"{name}_validation", "approach_validation", "generated", str(example_path))
+            r = run(inst, True, False)
+            for e in r.cut_log:
+                n_cuts += 1
+                n_invalid += bool(np.any(e["cut"].violation(feas) > TOL))
+                n_nonsep += bool(e["cut"].violation(e["point"]) <= TOL)
+            if not _same(r.objective, z):
+                small_bad.append(f"{inst.name}: {_fmt(r.objective)} vs {z:.6g}")
+            n_points += len(feas)
         report.check("1. valid: no feasible point cut off", n_invalid == 0,
                      f"{n_invalid} of {n_cuts} cuts invalid ({n_points} feasible points enumerated)")
         report.check("2. separating: violated at its own point", n_nonsep == 0,
@@ -180,7 +211,7 @@ def validate_generator(name: str, registry: Registry, solver: GurobiSolver, *,
                      "; ".join(small_bad) or f"{len(small)} instances")
 
         leaks, bound_bad, wrong = [], [], []
-        generated = opt_cut = 0
+        generated, opt_cut = n_cuts, 0
         for family, s, params in large:
             inst = generate(family, s, tmp, **params)
             stats = solver.instance_stats(inst)
@@ -201,7 +232,8 @@ def validate_generator(name: str, registry: Registry, solver: GurobiSolver, *,
             if r.status != "optimal" or not _same(r.objective, z):
                 wrong.append(f"{inst.name}: {_fmt(r.objective)} vs {_fmt(z)} ({r.status})")
     report.check("3. no built-in cuts in Gurobi log", not leaks, "; ".join(leaks) or "only user cuts")
-    report.check("   generator produced cuts", generated > 0, f"{generated} cuts on {len(large)} instances")
+    report.check("   generator produced cuts", generated > 0,
+                  f"{generated} cuts on validation and {len(large)} generated instances")
     report.check("4. root bound never passes the optimum", not bound_bad, ", ".join(bound_bad) or "ok")
     report.check("   cuts keep the known optimum", opt_cut == 0, f"{opt_cut} cuts remove it")
     report.check("5. optimum matches Gurobi's own cuts", not wrong,

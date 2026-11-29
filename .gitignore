@@ -11,3 +11,4 @@ data/**
 results/**
 !results/README.md
 !data/benchmark-v2.test
+scripts
