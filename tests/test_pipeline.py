@@ -2,13 +2,16 @@
 
 import json
 
+import numpy as np
 import pytest
 
 from branchcut.pipeline.benchmark import ValidationFailed, run_benchmark
 from branchcut.pipeline.config import load_config
 from branchcut.pipeline.registry import discover
+from branchcut.pipeline.replay import load_replay, run_replay
 from branchcut.pipeline.report import load_runs
-from branchcut.pipeline.validation import validate
+from branchcut.pipeline.validation import enumerate_feasible, validate
+from branchcut.scenarios.generators import FAMILIES
 
 INVALID = '''
 import numpy as np
@@ -63,6 +66,15 @@ def test_validation_rejects_invalid_generator(approach_dir, solver):
     assert "1. valid: no feasible point cut off" in failed
 
 
+def test_enumeration_needs_continuous_variables_fixed_by_the_binaries():
+    problem = FAMILIES["maxcut"](n=8, degree=5, kind="gnm", seed=0)      # y = x_u XOR x_v
+    feasible = enumerate_feasible(problem)
+    assert len(feasible) == 2 ** 8 and set(np.unique(feasible)) == {0.0, 1.0}
+    assert len(np.unique(feasible @ problem.objective)) > 1
+    with pytest.raises(ValueError, match="fixed by the binaries"):       # shipments are free given the open sites
+        enumerate_feasible(FAMILIES["facility_location"](facilities=3, customers=4, seed=0))
+
+
 def test_benchmark_runs_records_and_resumes(tmp_path, registry, solver):
     cfg = write_config(tmp_path / "mini.toml", ["backend", "none", "gmi", "cover+cmir"], seeds=[0, 1])
     run_dir = run_benchmark(cfg, registry, solver, results_dir=tmp_path / "results",
@@ -78,6 +90,8 @@ def test_benchmark_runs_records_and_resumes(tmp_path, registry, solver):
     summary = (run_dir / "summary.md").read_text()
     assert "## Overview" in summary and "cover+cmir" in summary
     assert "## Problems\n\nnone" in summary
+    assert "proved optimality on **4 of 4** instance × seed pairs" in summary      # jointly solved section
+    assert "## Timeouts\n\nnone" in summary and "| backend | Cuts: 0 → Gurobi default" in summary
     assert (run_dir / "runs.csv").exists()
 
     run_benchmark(cfg, registry, solver, results_dir=tmp_path / "results", data_dir=tmp_path / "data",
@@ -105,3 +119,22 @@ def test_benchmark_gate_and_error_rows(tmp_path, approach_dir, solver):
     summary = (run_dir / "summary.md").read_text()
     assert "RuntimeError: boom" in summary
     assert ": **wrong**" in summary                          # invalid cuts flagged at benchmark time
+
+
+def test_replay_runs_strategies_on_the_same_points(tmp_path, registry, solver):
+    cfg = write_config(tmp_path / "rep.toml", ["backend", "none", "gmi", "cover", "cmir"])
+    with pytest.raises(ValueError, match="need the tableau"):
+        run_replay(cfg, registry, solver, results_dir=tmp_path / "r", data_dir=tmp_path / "d",
+                   only=["gmi"], progress=lambda s: None)
+    run_dir = run_replay(cfg, registry, solver, results_dir=tmp_path / "r", data_dir=tmp_path / "d",
+                         only=["cover", "cmir"], lp_rounds=5, repeats=1, progress=lambda s: None)
+    rows = load_replay(run_dir)
+    assert rows and {r["source"] for r in rows} <= {"callback", "lp_rounds"}
+    assert all({"seconds", "violation", "cuts", "stats"} <= set(r[s]) for r in rows for s in ("cover", "cmir"))
+    assert any(r["cover"]["cuts"] > 0 for r in rows)
+    report = (run_dir / "replay.md").read_text()
+    assert "## By point source" in report and (run_dir / "points.npz").exists()
+    again = run_replay(cfg, registry, solver, results_dir=tmp_path / "r2", data_dir=tmp_path / "d",
+                       only=["cover"], repeats=1, points=run_dir, progress=lambda s: None)
+    assert [r["cover"]["violation"] for r in load_replay(again)] == [r["cover"]["violation"] for r in rows]
+

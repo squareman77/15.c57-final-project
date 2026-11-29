@@ -10,6 +10,7 @@ approaches/         EDIT  one file per approach: cut generators and branching ru
   _template_branching.py    copied by `python run.py new-approach NAME --kind branching`
   cmir.py                   example cut generator (c-MIR on single binary rows)
   objective_priority.py     example branching rule
+  odd_cycle.py              exact odd-cycle separation for Max-Cut models, classical and two-case
 configs/            EDIT  experiments as TOML: instances × strategies × branching × seeds
 notebooks/workbench.ipynb  interactive: validate, benchmark and explore results
 
@@ -18,10 +19,11 @@ src/branchcut/      FIXED  the pipeline
   core/                     problem matrix and MPS writer, simplex tableau, Cut / CutGenerator / BranchingRule
   baselines/                standard cut families to compare against: gmi, cover
   solver.py                 Gurobi runs: built-in cuts off/on, root cut rounds, node callback, metrics
-  scenarios/                knapsack, set cover, facility location generators; MIPLIB; files; manifests
-  pipeline/                 registry (discovery), config, validation gate, benchmark runner, report
+  scenarios/                knapsack, set cover, facility location, Max-Cut generators; MIPLIB; files; manifests
+  pipeline/                 registry (discovery), config, validation gate, benchmark runner, replay, report
   cli.py                    `python run.py ...`
 tests/              FIXED  pipeline tests, plus a gate that validates every file in approaches/
+  test_odd_cycle*.py        tests and the two experiments of the odd-cycle approach
 data/  results/            instances and outputs (git-ignored)
 ```
 
@@ -36,8 +38,12 @@ python run.py list                          # approaches, baselines, branching r
 python run.py validate                      # correctness checks for every approach
 python run.py bench configs/smoke.toml      # about 20 s; writes results/smoke/<timestamp>/
 python run.py report results/smoke          # re-print the latest summary
-python -m pytest                            # pipeline tests and the approach gate
+python -m pytest                            # pipeline tests, the approach gate and the odd-cycle experiments
+python -m pytest -m "not benchmark"         # the same without the experiments (about 15 s)
 ```
+
+`python -m pytest` also runs the two odd-cycle experiments (`tests/test_odd_cycle_benchmark.py`,
+roughly 30 to 45 minutes) and prints their reports at the end.
 
 Alternatively, `python -m pip install -e ".[test]"` installs the package and a `branchcut` command that works like `python run.py`.
 
@@ -75,7 +81,7 @@ Each run records status, objective, best bound, gap, runtime (wall clock, includ
 - mean root gap closed
 - cuts added and separation-time share
 
-It also breaks results down by family and by instance. Definitions are at the bottom of every summary.
+It also breaks results down by family and by instance, compares the strategies on the runs that all of them solved (time-limited runs are listed apart), and lists every Gurobi parameter in which a strategy differs from the baseline. Definitions are at the bottom of every summary.
 
 ## Commands
 
@@ -84,6 +90,7 @@ It also breaks results down by family and by instance. Definitions are at the bo
 | `list` | registered cut generators and branching rules (with source file), families, configs |
 | `validate [NAME ...]` | correctness checks (default: every approach); exit code 1 on failure |
 | `bench CONFIG [--dry-run] [--only LABEL ...] [--resume DIR] [--skip-validation]` | validate the approaches used, then run the matrix |
+| `replay CONFIG [--strategies LABEL ...] [--lp-rounds N] [--repeats N] [--points DIR]` | record root LP points and run the config's cut strategies on the same points: time, strongest violation, cuts found |
 | `report DIR` | rebuild `summary.md` and `runs.csv` for a run, or for the latest run of an experiment |
 | `fetch-miplib NAME ... \| --benchmark-list data/benchmark-v2.test [--limit N]` | download MIPLIB 2017 instances into `data/miplib/` |
 | `new-approach NAME [--kind cuts\|branching]` | scaffold a new approach file |

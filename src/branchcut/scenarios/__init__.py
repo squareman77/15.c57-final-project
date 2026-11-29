@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
@@ -22,7 +23,8 @@ def build_instances(specs: Iterable[Mapping[str, Any]], data_dir: str | Path = "
         family = spec.pop("family", None)
         if family in FAMILIES:
             count, seed, params = spec.pop("count", 1), spec.pop("seed", 0), spec.pop("params", {})
-            instances += [generate(family, s, data_dir / "generated" / family, **params)
+            label = spec.pop("label", family)           # family name in reports
+            instances += [replace(generate(family, s, data_dir / "generated" / family, **params), family=label)
                           for s in range(seed, seed + count)]
         elif family == "miplib":
             names = list(spec.pop("names", []))

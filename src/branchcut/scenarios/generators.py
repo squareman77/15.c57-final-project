@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import inspect
+import math
 from pathlib import Path
 
 import numpy as np
@@ -82,14 +83,106 @@ def facility_location(facilities: int = 10, customers: int = 30, capacity_ratio:
                                     np.ones(n), is_integer)
 
 
+def _regular_edges(n: int, degree: int, rng: np.random.Generator) -> list[tuple[int, int]]:
+    """Uniform random simple ``degree``-regular graph (pairing model with rejection)."""
+    if degree != int(degree) or not 0 < degree < n or (n * int(degree)) % 2:
+        raise ValueError(f"no {degree}-regular simple graph on {n} vertices")
+    for _ in range(100_000):
+        stubs = np.repeat(np.arange(n), int(degree))
+        rng.shuffle(stubs)
+        a, b = stubs[0::2], stubs[1::2]
+        if (a == b).any():
+            continue
+        edges = {(int(min(u, v)), int(max(u, v))) for u, v in zip(a, b)}
+        if len(edges) == len(a):
+            return sorted(edges)
+    raise ValueError(f"could not sample a {degree}-regular simple graph on {n} vertices")
+
+
+def maxcut_graph(n: int = 40, degree: float = 3, kind: str = "regular", max_weight: int = 10,
+                 negative: float = 0.0, *, seed: int) -> tuple[list[tuple[int, int]], np.ndarray]:
+    """Sparse weighted simple graph: sorted edges ``(u, v)`` with ``u < v`` and integer weights.
+
+    ``kind`` is ``"regular"`` (random ``degree``-regular), ``"gnm"`` (uniform with
+    ``round(n * degree / 2)`` edges, possibly disconnected) or ``"torus"`` (square
+    toroidal grid, ``n`` a perfect square >= 9, ``degree`` ignored). Weights are uniform
+    on ``1..max_weight``; each is negated with probability ``negative``.
+    """
+    rng = np.random.default_rng(seed)
+    if kind == "regular":
+        edges = _regular_edges(n, degree, rng)
+    elif kind == "gnm":
+        m = min(round(n * degree / 2), n * (n - 1) // 2)
+        iu, iv = np.triu_indices(n, k=1)
+        codes = rng.choice(len(iu), size=m, replace=False)
+        edges = sorted((int(iu[c]), int(iv[c])) for c in codes)
+    elif kind == "torus":
+        side = math.isqrt(n)
+        if side * side != n or side < 3:
+            raise ValueError(f"torus needs n to be a perfect square >= 9, got {n}")
+        at = lambda i, j: (i % side) * side + (j % side)
+        edges = sorted({tuple(sorted((at(i, j), at(i + di, j + dj))))
+                        for i in range(side) for j in range(side) for di, dj in ((0, 1), (1, 0))})
+    else:
+        raise ValueError(f"unknown maxcut kind {kind!r}; choose regular, gnm or torus")
+    weights = rng.integers(1, max_weight + 1, size=len(edges)).astype(float)
+    weights[rng.random(len(edges)) < negative] *= -1.0
+    return edges, weights
+
+
+def maxcut(n: int = 40, degree: float = 3, kind: str = "regular", max_weight: int = 10,
+           negative: float = 0.0, *, seed: int) -> MatrixProblem:
+    """Weighted Max-Cut on a sparse graph (see ``maxcut_graph``) with edge variables.
+
+    Binary side ``x_v`` per vertex, continuous crossing ``y_uv`` in ``[0, 1]`` per edge:
+    ``max sum w_uv y_uv`` s.t. ``y_uv >= x_u - x_v``, ``y_uv >= x_v - x_u``,
+    ``y_uv <= x_u + x_v``, ``y_uv <= 2 - x_u - x_v``, plus the four triangle inequalities
+    of every triangle of the graph. Variables are ``x`` first, then ``y`` in edge order.
+    """
+    edges, weights = maxcut_graph(n, degree, kind, max_weight, negative, seed=seed)
+    m = len(edges)
+    rows, senses, rhs = [], [], []
+
+    def add(idx, val, sense: str, b: float) -> None:
+        rows.append((np.array(idx, int), np.array(val, float)))
+        senses.append(sense)
+        rhs.append(b)
+
+    for e, (u, v) in enumerate(edges):
+        y = n + e
+        add([y, u, v], [1, -1, 1], ">", 0.0)
+        add([y, u, v], [1, 1, -1], ">", 0.0)
+        add([y, u, v], [1, -1, -1], "<", 0.0)
+        add([y, u, v], [1, 1, 1], "<", 2.0)
+    edge_id = {uv: n + e for e, uv in enumerate(edges)}
+    nbrs: list[set[int]] = [set() for _ in range(n)]
+    for u, v in edges:
+        nbrs[u].add(v)
+        nbrs[v].add(u)
+    for u, v in edges:
+        for w in sorted(nbrs[u] & nbrs[v]):
+            if w > v:
+                tri = [edge_id[u, v], edge_id[v, w], edge_id[u, w]]
+                add(tri, [1, 1, 1], "<", 2.0)
+                add(tri, [1, -1, -1], "<", 0.0)
+                add(tri, [-1, 1, -1], "<", 0.0)
+                add(tri, [-1, -1, 1], "<", 0.0)
+    objective = np.concatenate([np.zeros(n), weights])
+    is_integer = np.concatenate([np.ones(n, bool), np.zeros(m, bool)])
+    return MatrixProblem(objective, tuple(rows), tuple(senses), np.array(rhs, float),
+                         np.zeros(n + m), np.ones(n + m), is_integer, maximize=True)
+
+
 FAMILIES = {
     "knapsack": multidimensional_knapsack,
     "set_cover": set_cover,
     "facility_location": facility_location,
+    "maxcut": maxcut,
 }
-PREFIX = {"knapsack": "mkp", "set_cover": "scp", "facility_location": "cfl"}
+PREFIX = {"knapsack": "mkp", "set_cover": "scp", "facility_location": "cfl", "maxcut": "mxc"}
 ABBREV = {"tightness": "t", "rows": "r", "cols": "c", "density": "d", "max_cost": "mc",
-          "facilities": "f", "customers": "c", "capacity_ratio": "cap", "strong_linking": "sl"}
+          "facilities": "f", "customers": "c", "capacity_ratio": "cap", "strong_linking": "sl",
+          "degree": "d", "kind": "", "max_weight": "w", "negative": "neg"}
 
 
 def instance_name(family: str, seed: int, params: dict) -> str:

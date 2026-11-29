@@ -34,11 +34,12 @@ One TOML file per experiment. Run it with `python run.py bench configs/<file>.to
 ## Scenarios
 
 ```toml
-[[scenarios]]                       # generated: knapsack | set_cover | facility_location
+[[scenarios]]                       # generated: knapsack | set_cover | facility_location | maxcut
 family = "knapsack"
 count = 5                           # seeds seed .. seed+count-1
 seed = 100
 params = { n = 60, m = 8 }          # generator arguments (see src/branchcut/scenarios/generators.py)
+label = "tight"                     # optional: family name in reports (default: the generator family)
 
 [[scenarios]]
 family = "miplib"                   # fetch first: python run.py fetch-miplib NAME ...
@@ -54,7 +55,9 @@ family = "manifest"                 # JSON array of {name, family, source, path[
 path = "data/my_manifest.json"
 ```
 
-Generator parameters: `knapsack(n, m, tightness)`, `set_cover(rows, cols, density, max_cost)`, `facility_location(facilities, customers, capacity_ratio, strong_linking)`.
+Generator parameters: `knapsack(n, m, tightness)`, `set_cover(rows, cols, density, max_cost)`, `facility_location(facilities, customers, capacity_ratio, strong_linking)`, `maxcut(n, degree, kind, max_weight, negative)`.
+
+`maxcut` is weighted Max-Cut on a sparse graph with a binary side variable per vertex and a continuous crossing variable per edge, the four linking rows per edge, and the triangle inequalities of every triangle of the graph. `kind` is `"regular"` (random `degree`-regular), `"gnm"` (uniform random with `n * degree / 2` edges) or `"torus"` (square toroidal grid, `n` a perfect square); weights are integers in `1..max_weight`, each negated with probability `negative`.
 
 ## Included configs
 
@@ -63,3 +66,4 @@ Generator parameters: `knapsack(n, m, tightness)`, `set_cover(rows, cols, densit
 | `smoke.toml` | about 20 s; every baseline, both example approaches, a variant, two branching rules |
 | `families.toml` | 15 instances × 8 strategies × 3 seeds across the three generated families (roughly an hour) |
 | `miplib.toml` | small MIPLIB 2017 benchmark instances (download them first) |
+| `maxcut_odd_cycle.toml` | sparse Max-Cut: stock Gurobi vs. the classical and the two-case odd-cycle separator at the root, as a benchmark (`bench`) and on identical root LP points (`replay`); `python -m pytest` runs both |

@@ -23,6 +23,8 @@ DEFINITIONS = """\
 * **root gap closed**: (LP bound − root bound) / (LP bound − best known). The root bound is the root LP objective after the last round of cuts (Gurobi's, ours, or both), before branching; it measures cut strength alone, without root strong branching or integer rounding of the bound.
 * **wrong**: the solver reported optimal but the objective differs from the reference, or a dual bound passed the proven optimum. A non-zero count means an invalid cut.
 * **sep share**: share of the run's time spent inside cut generators.
+* **jointly solved**: instance × seed pairs on which every strategy proved optimality. Those tables leave time-limited runs out entirely (they are listed under Timeouts), so their ratios compare like with like.
+* **time without separation**: wall time minus the time inside cut generators. A difference that remains there comes from the cuts themselves, and the solver's reaction to them, not from the speed of the separation code.
 """
 
 
@@ -109,6 +111,82 @@ def _mean(values) -> float | None:
 
 def _pct(value) -> float | None:
     return None if value is None else 100 * value
+
+
+def _separation(run: dict[str, Any]) -> float:
+    return float(sum(run["separation_seconds"].values()))
+
+
+def _joint_sections(runs, keys, label, baseline: str | None) -> list[str]:
+    """Jointly solved comparison, timeouts and parameter differences (markdown lines)."""
+    by_case: dict[tuple, dict[tuple, dict[str, Any]]] = defaultdict(dict)
+    for r in runs:
+        by_case[(r["instance"], r["seed"])][(r["strategy"], r["branching"])] = r
+    complete = {c: v for c, v in by_case.items() if all(k in v for k in keys)}
+    joint = {c: v for c, v in complete.items() if all(v[k]["status"] == "optimal" for k in keys)}
+    family = {c: next(iter(v.values()))["family"] for c, v in by_case.items()}
+    families = sorted(set(family.values()))
+
+    def rows(name, cases):
+        out = []
+        for key in keys:
+            rs = [joint[c][key] for c in cases]
+            base = [joint[c][(baseline, key[1])] for c in cases] if (baseline, key[1]) in keys else []
+            t, n = sgm([r["runtime"] for r in rs], SHIFT["runtime"]), sgm([r["nodes"] for r in rs], SHIFT["nodes"])
+            bt, bn = sgm([r["runtime"] for r in base], SHIFT["runtime"]), sgm([r["nodes"] for r in base], SHIFT["nodes"])
+            out.append([name, label(*key), len(rs), t, t / bt if bt else None,
+                        sgm([r["runtime"] - _separation(r) for r in rs], SHIFT["runtime"]),
+                        _mean(_separation(r) for r in rs), n, n / bn if bn else None,
+                        _pct(_mean(r["gap_closed"] for r in rs)),
+                        _mean(sum(r["cuts_generated"].values()) for r in rs),
+                        _mean(r["user_cuts_applied"] for r in rs)])
+        return out
+
+    slices = [("all", list(joint))]
+    if len(families) > 1:
+        slices += [(f, [c for c in joint if family[c] == f]) for f in families]
+    body = [row for name, cases in slices if cases for row in rows(name, cases)]
+    lines = ["## Jointly solved runs", "",
+             f"Every strategy proved optimality on **{len(joint)} of {len(complete)}** instance × seed pairs. "
+             "Only those pairs are compared here.", ""]
+    if body:
+        lines += [_md(["family", "strategy", "pairs", "sgm time (s)", "time vs baseline",
+                       "sgm time without separation (s)", "mean separation (s)", "sgm nodes",
+                       "nodes vs baseline", "root gap closed (%)", "cuts generated", "user cuts applied"], body), ""]
+    if joint and 2 <= len(keys) <= 8:
+        times = {k: sgm([joint[c][k]["runtime"] for c in joint], SHIFT["runtime"]) for k in keys}
+        lines += ["Ratio of sgm times, row strategy over column strategy:", "",
+                  _md(["", *[label(*k) for k in keys]],
+                      [[label(*a), *[times[a] / times[b] if times[b] else None for b in keys]] for a in keys]), ""]
+
+    timeouts = []
+    for key in keys:
+        for f in families:
+            rs = [r for r in runs if (r["strategy"], r["branching"]) == key and r["family"] == f
+                  and r["status"] == "time_limit"]
+            if rs:
+                timeouts.append([label(*key), f, len(rs), _pct(_mean(r["gap"] for r in rs)),
+                                 _mean(_separation(r) for r in rs)])
+    lines += ["## Timeouts", "",
+              _md(["strategy", "family", "runs", "mean final gap (%)", "mean separation (s)"], timeouts)
+              if timeouts else "none", ""]
+
+    first = {}
+    for r in runs:
+        if r["status"] != "error":
+            first.setdefault(r["strategy"], r["parameters"])
+    if baseline in first:
+        diffs = []
+        show = lambda v: "Gurobi default" if v is None else v      # None: the harness did not set it
+        for strategy in dict.fromkeys(k[0] for k in keys):
+            if strategy not in first:
+                continue
+            changed = [f"{p}: {show(first[baseline].get(p))} → {show(first[strategy].get(p))}"
+                       for p in sorted(set(first[baseline]) | set(first[strategy]))
+                       if p != "TimeLimit" and first[baseline].get(p) != first[strategy].get(p)]
+            diffs.append([strategy, ", ".join(changed) or "none"])
+        lines += ["## Gurobi parameters that differ from the baseline", "", _md(["strategy", "difference"], diffs), ""]
+    return lines
 
 
 def summarize(run_dir: str | Path, *, write: bool = True) -> str:
@@ -216,6 +294,7 @@ def summarize(run_dir: str | Path, *, write: bool = True) -> str:
         "## Per instance: sgm time (s) over seeds", "",
         "Flags: TL = time limit hit, ERR = error, WRONG = disagrees with the proven optimum.", "",
         _md(["instance", "best known", *[label(*k) for k in keys]], per_instance), "",
+        *_joint_sections(runs, keys, label, baseline),
         "## Problems", "", "\n".join(problems) or "none", "",
         "## Definitions", "", DEFINITIONS,
     ])

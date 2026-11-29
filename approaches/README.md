@@ -17,6 +17,8 @@ class MyCuts(CutGenerator):
     name = "my_cuts"          # label in configs; letters, digits, _ and -
     needs_tableau = False     # True: called in root LP rounds with ctx.tableau
     placement = "auto"        # "auto" | "root" | "node" | "both"
+    validation_fixtures = "general"   # or "maxcut": instances the validation gate uses
+    last_stats = None         # optional: counters of the latest call, reported by `replay`
 
     def prepare(self, problem, seed): ...         # once per solve (optional)
     def separate(self, ctx: SeparationContext) -> list[Cut]: ...
@@ -73,3 +75,9 @@ Gurobi has no branching callback, so rules are static: a variable selection stra
 5. **Correct**: the optimum matches Gurobi with its own cuts on knapsack, set-cover and facility-location instances (the last one mixed-integer).
 
 Branching rules must produce priorities Gurobi accepts and the correct optimum.
+
+A generator for one problem structure must return no cuts on any other model, so the
+general fixtures would validate nothing (and check 3 would fail). Such a generator sets
+`validation_fixtures` to its structure's fixture set and runs the same five checks there.
+`"maxcut"` uses small and medium Max-Cut instances; "feasible points enumerated" then means
+every vertex partition, with the edge variables it implies.

@@ -2,14 +2,17 @@
 
 Cut generators get five checks:
 
-1. valid: no cut removes an integer-feasible point of small pure-binary
-   instances whose feasible points are all enumerated
+1. valid: no cut removes an integer-feasible point of small instances whose
+   feasible points are all enumerated
 2. separating: every cut is violated at the point it was generated from
 3. Gurobi's cuts are off: no built-in cut family in Gurobi's log, and the
    generator produced cuts
 4. sound root bound: the bound never passes the true optimum
 5. correct: the optimum matches Gurobi with its own cuts, on knapsack,
    set-cover and (mixed-integer) facility-location instances
+
+A generator written for one problem structure runs on that structure's
+fixtures instead (``CutGenerator.validation_fixtures``, e.g. ``"maxcut"``).
 
 Branching rules are checked for valid priorities and a correct optimum.
 """
@@ -33,17 +36,49 @@ SMALL = (("knapsack", 1, dict(n=14, m=3)),
 LARGE = (("knapsack", 7, dict(n=60, m=8)),
          ("set_cover", 2, dict(rows=100, cols=300, density=0.05, max_cost=3)),
          ("facility_location", 1, dict(facilities=8, customers=24)))
+MAXCUT_SMALL = (("maxcut", 1, dict(n=10, degree=3)),
+                ("maxcut", 2, dict(n=12, degree=3.5, kind="gnm", negative=0.3)),
+                ("maxcut", 3, dict(n=9, kind="torus", max_weight=1, negative=0.5)))
+MAXCUT_LARGE = (("maxcut", 1, dict(n=30, degree=3)),
+                ("maxcut", 2, dict(n=36, degree=3.5, kind="gnm", negative=0.3)),
+                ("maxcut", 3, dict(n=25, kind="torus", max_weight=1, negative=0.5)))
+FIXTURES = {"general": (SMALL, LARGE), "maxcut": (MAXCUT_SMALL, MAXCUT_LARGE)}
 SOLVER_PARAMS = {"MIPGap": 0, "Threads": 1}
 TOL = 1e-6
 
 
 def enumerate_feasible(problem, max_vars: int = 20) -> np.ndarray:
-    """All feasible points of a pure-binary problem (brute force)."""
-    if not problem.is_binary.all():
-        raise ValueError("brute-force enumeration needs a pure-binary problem")
-    if problem.num_vars > max_vars:
-        raise ValueError(f"{problem.num_vars} variables is too many to enumerate (max {max_vars})")
-    pts = np.array(list(itertools.product([0.0, 1.0], repeat=problem.num_vars)))
+    """All integer-feasible points of a small binary problem (brute force).
+
+    Continuous variables are allowed only when every binary assignment leaves them a
+    single value, found from the rows in which they are the only continuous variable
+    (e.g. ``y = x_u XOR x_v`` in Max-Cut). Otherwise the feasible set is not finite.
+    """
+    binary = problem.is_binary
+    if not binary[problem.is_integer].all():
+        raise ValueError("brute-force enumeration needs every integer variable to be binary")
+    if binary.sum() > max_vars:
+        raise ValueError(f"{binary.sum()} binary variables is too many to enumerate (max {max_vars})")
+    pts = np.zeros((2 ** int(binary.sum()), problem.num_vars))
+    pts[:, binary] = np.array(list(itertools.product([0.0, 1.0], repeat=int(binary.sum()))))
+    if not binary.all():
+        lo = np.broadcast_to(problem.lb, pts.shape).copy()
+        hi = np.broadcast_to(problem.ub, pts.shape).copy()
+        for idx, val, rhs in problem.less_equal_rows():
+            free = ~binary[idx]
+            if free.sum() != 1:
+                continue
+            j, a = idx[free][0], val[free][0]
+            bound = (rhs - pts[:, idx[~free]] @ val[~free]) / a
+            if a > 0:
+                hi[:, j] = np.minimum(hi[:, j], bound)
+            else:
+                lo[:, j] = np.maximum(lo[:, j], bound)
+        keep = np.all(lo[:, ~binary] <= hi[:, ~binary] + TOL, axis=1)
+        pts, lo, hi = pts[keep], lo[keep], hi[keep]
+        if np.any(hi[:, ~binary] - lo[:, ~binary] > TOL):
+            raise ValueError("brute-force enumeration needs continuous variables fixed by the binaries")
+        pts[:, ~binary] = lo[:, ~binary]
     return pts[problem.is_feasible(pts)]
 
 
@@ -109,6 +144,10 @@ def validate_generator(name: str, registry: Registry, solver: GurobiSolver, *,
                        cut_options=None, generator_args=None, seed: int = 0) -> ValidationReport:
     report = ValidationReport(name, "cut generator")
     cls = registry.generators[name]
+    if cls.validation_fixtures not in FIXTURES:
+        raise KeyError(f"{name}: unknown validation_fixtures {cls.validation_fixtures!r}; "
+                       f"choose from {sorted(FIXTURES)}")
+    small, large = FIXTURES[cls.validation_fixtures]
 
     def run(inst, with_generator: bool, builtin: bool) -> RunResult:
         gens = [cls(**(generator_args or {}))] if with_generator else []
@@ -119,7 +158,7 @@ def validate_generator(name: str, registry: Registry, solver: GurobiSolver, *,
     with tempfile.TemporaryDirectory() as tmp:
         n_cuts = n_invalid = n_nonsep = n_points = 0
         small_bad = []
-        for family, s, params in SMALL:
+        for family, s, params in small:
             inst = generate(family, s, tmp, **params)
             problem = solver.load_problem(inst)
             feas = enumerate_feasible(problem)
@@ -138,11 +177,11 @@ def validate_generator(name: str, registry: Registry, solver: GurobiSolver, *,
         report.check("2. separating: violated at its own point", n_nonsep == 0,
                      f"{n_nonsep} of {n_cuts} cuts not violated")
         report.check("   small optima = brute force", not small_bad,
-                     "; ".join(small_bad) or f"{len(SMALL)} instances")
+                     "; ".join(small_bad) or f"{len(small)} instances")
 
         leaks, bound_bad, wrong = [], [], []
         generated = opt_cut = 0
-        for family, s, params in LARGE:
+        for family, s, params in large:
             inst = generate(family, s, tmp, **params)
             stats = solver.instance_stats(inst)
             sense = 1.0 if stats["maximize"] else -1.0
@@ -162,11 +201,11 @@ def validate_generator(name: str, registry: Registry, solver: GurobiSolver, *,
             if r.status != "optimal" or not _same(r.objective, z):
                 wrong.append(f"{inst.name}: {_fmt(r.objective)} vs {_fmt(z)} ({r.status})")
     report.check("3. no built-in cuts in Gurobi log", not leaks, "; ".join(leaks) or "only user cuts")
-    report.check("   generator produced cuts", generated > 0, f"{generated} cuts on {len(LARGE)} instances")
+    report.check("   generator produced cuts", generated > 0, f"{generated} cuts on {len(large)} instances")
     report.check("4. root bound never passes the optimum", not bound_bad, ", ".join(bound_bad) or "ok")
     report.check("   cuts keep the known optimum", opt_cut == 0, f"{opt_cut} cuts remove it")
     report.check("5. optimum matches Gurobi's own cuts", not wrong,
-                 "; ".join(wrong) or f"{len(LARGE)} instances")
+                 "; ".join(wrong) or f"{len(large)} instances")
     return report
 
 

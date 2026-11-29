@@ -69,6 +69,17 @@ def cmd_bench(args) -> int:
     return 0
 
 
+def cmd_replay(args) -> int:
+    from branchcut.pipeline.config import load_config
+    from branchcut.pipeline.registry import discover
+    from branchcut.pipeline.replay import run_replay
+    run_dir = run_replay(load_config(args.config), discover(args.approaches), _solver(),
+                         results_dir=args.results, data_dir=args.data, only=args.strategies, seed=args.seed,
+                         lp_rounds=args.lp_rounds, repeats=args.repeats, points=args.points)
+    print("\n" + (run_dir / "replay.md").read_text(encoding="utf-8"))
+    return 0
+
+
 def cmd_report(args) -> int:
     from branchcut.pipeline.report import summarize
     run_dir = Path(args.run_dir)
@@ -131,6 +142,13 @@ def main(argv=None) -> int:
     p.add_argument("--only", nargs="+", help="run only these strategy labels")
     p.add_argument("--skip-validation", action="store_true")
     p.add_argument("--dry-run", action="store_true", help="show the matrix without solving")
+    p = sub.add_parser("replay", help="run a config's cut strategies on identical recorded root LP points")
+    p.add_argument("config")
+    p.add_argument("--strategies", nargs="+", help="strategy or variant labels (default: all with generators)")
+    p.add_argument("--seed", type=int, help="Gurobi seed of the recording solves (default: first config seed)")
+    p.add_argument("--lp-rounds", type=int, default=60, help="plain LP cutting rounds to record (0: none)")
+    p.add_argument("--repeats", type=int, default=3, help="timings per point; the best is kept")
+    p.add_argument("--points", help="replay directory whose points.npz is reused instead of recording")
     p = sub.add_parser("report", help="summarize a results directory (or the latest run of an experiment)")
     p.add_argument("run_dir")
     p = sub.add_parser("fetch-miplib", help="download MIPLIB 2017 instances into data/miplib")
@@ -143,7 +161,8 @@ def main(argv=None) -> int:
     p.add_argument("--kind", choices=sorted(TEMPLATES), default="cuts")
 
     args = parser.parse_args(argv)
-    handler = {"list": cmd_list, "validate": cmd_validate, "bench": cmd_bench, "report": cmd_report,
+    handler = {"list": cmd_list, "validate": cmd_validate, "bench": cmd_bench, "replay": cmd_replay,
+               "report": cmd_report,
                "fetch-miplib": cmd_fetch, "new-approach": cmd_new}[args.command]
     return handler(args)
 

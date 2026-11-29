@@ -17,3 +17,8 @@ Row fields include `status`, `objective`, `best_bound`, `gap`, `root_bound`,
 `lp_bound`, `runtime`, `work`, `nodes`, `simplex_iterations`, `cuts_added`,
 `root_cuts_added`, `user_cuts_applied`, `cuts_generated`, `separation_seconds`,
 `backend_cuts`, `root_bound_history`, `parameters` and `message` (errors).
+
+`python run.py replay CONFIG` writes `results/<config name>/replay-<timestamp>/`:
+`points.npz` (the recorded root LP points), `replay.jsonl` (one row per point, with time,
+strongest violation, cut count and generator counters per strategy), `replay.md`,
+`config.toml` and `environment.json`.

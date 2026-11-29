@@ -1,5 +1,7 @@
 """Problem representation, MPS round trip, cuts, configs and report math."""
 
+import itertools
+
 import numpy as np
 import pytest
 
@@ -8,7 +10,7 @@ from branchcut.pipeline.config import load_config
 from branchcut.pipeline.registry import parse_cuts, resolve_strategy
 from branchcut.pipeline.report import gap_closed, sgm
 from branchcut.scenarios import build_instances
-from branchcut.scenarios.generators import FAMILIES, generate
+from branchcut.scenarios.generators import FAMILIES, generate, maxcut, maxcut_graph
 from branchcut.solver import RunSpec
 
 
@@ -16,6 +18,7 @@ from branchcut.solver import RunSpec
     ("knapsack", dict(n=12, m=3)),
     ("set_cover", dict(rows=10, cols=15)),
     ("facility_location", dict(facilities=4, customers=6, strong_linking=True)),
+    ("maxcut", dict(n=12, degree=3.5, kind="gnm", negative=0.4)),
 ])
 def test_mps_roundtrip(solver, tmp_path, family, params):
     direct = FAMILIES[family](seed=3, **params)
@@ -31,6 +34,23 @@ def test_knapsack_generator_is_stable(solver, tmp_path):
     # regression: the instance used throughout development has optimum 1609
     r = solver.solve(RunSpec(generate("knapsack", 7, tmp_path, n=60, m=8), builtin_cuts=True))
     assert r.objective == 1609
+
+
+@pytest.mark.parametrize("params, edges", [(dict(n=10, degree=3), 15), (dict(n=9, kind="torus"), 18),
+                                           (dict(n=8, degree=5, kind="gnm"), 20)])
+def test_maxcut_model_rows(params, edges):
+    graph, weights = maxcut_graph(seed=0, **params)
+    problem = maxcut(seed=0, **params)
+    n = params["n"]
+    triangles = sum(1 for a, b, c in itertools.combinations(range(n), 3)
+                    if {(a, b), (b, c), (a, c)} <= set(graph))
+    assert len(graph) == len(set(graph)) == edges and all(u < v for u, v in graph)
+    assert problem.maximize and problem.num_vars == n + edges
+    assert problem.num_rows == 4 * edges + 4 * triangles           # linking rows, then triangle inequalities
+    assert problem.is_binary[:n].all() and not problem.is_integer[n:].any()
+    np.testing.assert_array_equal(problem.objective, np.concatenate([np.zeros(n), weights]))
+    with pytest.raises(ValueError):
+        maxcut_graph(n=10, kind="torus", seed=0)                   # not a perfect square
 
 
 def test_cut_from_dense_and_violation():
@@ -69,6 +89,8 @@ def test_config_validation(tmp_path):
         load_config(bad)
     with pytest.raises(ValueError, match="unknown keys"):
         build_instances([{"family": "knapsack", "parms": {}}], tmp_path)
+    (inst,) = build_instances([{"family": "knapsack", "label": "tight", "params": {"n": 10, "m": 2}}], tmp_path)
+    assert inst.family == "tight" and inst.name.startswith("mkp_")      # label: family name in reports
 
 
 def test_report_math():

@@ -19,3 +19,13 @@ def solver():
 @pytest.fixture()
 def registry():
     return discover(APPROACHES)
+
+
+REPORTS: list[tuple[str, str]] = []      # (title, markdown) added by the benchmark tests
+
+
+def pytest_terminal_summary(terminalreporter):
+    """Print the experiment reports after the test results, so one pytest run shows them."""
+    for title, text in REPORTS:
+        terminalreporter.section(title)
+        terminalreporter.write_line(text)
