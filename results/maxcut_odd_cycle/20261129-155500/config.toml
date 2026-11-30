@@ -1,0 +1,65 @@
+# Odd-cycle separation for sparse weighted Max-Cut: stock Gurobi vs. Gurobi plus the classical
+# separator vs. Gurobi plus the two-case separator, root node only (about 144 runs, 15 min).
+#   python -m pytest                                        # runs the replay and this benchmark, prints both reports
+#   python run.py bench configs/maxcut_odd_cycle.toml       # this benchmark alone
+#   python run.py replay configs/maxcut_odd_cycle.toml      # both separators on identical root LP points
+# Instance seeds 1000+ were not used while developing or tuning the separators.
+
+name = "maxcut_odd_cycle"
+description = "Sparse weighted Max-Cut, root-node odd-cycle separation: classical vs. two-case, with Gurobi's own cuts and presolve on."
+
+strategies = ["backend", "backend_precrush", "backend+odd_cycle_classical", "backend+odd_cycle_two_case"]
+branching = ["default"]
+seeds = [0, 1, 2]
+time_limit = 60
+baseline = "backend"
+reference = "backend"
+
+[solver]                        # identical in every arm
+Threads = 1
+MIPGap = 0
+
+[cut_options]                   # identical in both separator arms
+node_cuts_until = 0             # callback separates at the root node only
+max_cuts_per_round = 50         # cuts kept per callback, most violated first
+
+# The separator arms need PreCrush = 1 (the harness sets it whenever user cuts are added to a
+# run with presolve). This arm is stock Gurobi with that one parameter, to show its effect.
+[variants.backend_precrush]
+cuts = "backend"
+solver = { PreCrush = 1 }
+
+# Two-case without its label-flip refinement. Not a benchmark arm; replay it with
+#   python run.py replay configs/maxcut_odd_cycle.toml --strategies backend+odd_cycle_classical \
+#       backend+odd_cycle_two_case two_case_no_flips
+[variants.two_case_no_flips]
+cuts = "backend+odd_cycle_two_case"
+generator_args = { odd_cycle_two_case = { local_flips = false } }
+
+[[scenarios]]                   # random 4-regular, weights 1..10
+family = "maxcut"
+label = "regular_d4"
+count = 3
+seed = 1000
+params = { n = 200, degree = 4 }
+
+[[scenarios]]                   # random 6-regular, weights 1..10
+family = "maxcut"
+label = "regular_d6"
+count = 3
+seed = 1000
+params = { n = 100, degree = 6 }
+
+[[scenarios]]                   # G(n, m), average degree 5, half of the weights negative
+family = "maxcut"
+label = "gnm_d5_signed"
+count = 3
+seed = 1000
+params = { n = 120, degree = 5, kind = "gnm", negative = 0.5 }
+
+[[scenarios]]                   # 30 x 30 toroidal grid, +-1 weights (spin glass)
+family = "maxcut"
+label = "torus_30x30"
+count = 3
+seed = 1000
+params = { n = 900, kind = "torus", max_weight = 1, negative = 0.5 }
