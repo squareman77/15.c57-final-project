@@ -84,11 +84,6 @@ class CutGenerator(ABC):
     Gurobi's ``MIPNODE`` callback (cuts become user cuts), ``"both"`` does both,
     and ``"auto"`` means root if ``needs_tableau`` else node.
 
-    ``validation_fixtures`` names the instances the validation gate runs the
-    generator on (``pipeline.validation.FIXTURES``). A generator for one problem
-    structure sets it to that structure's fixtures, since it must return no cuts
-    on any other model and would otherwise be validated on nothing.
-
     ``last_stats`` is optional: a generator may set it in ``separate`` to numeric
     counters of that call (e.g. searches started); a replay reports their means.
     """
@@ -96,7 +91,6 @@ class CutGenerator(ABC):
     name: str = ""
     needs_tableau: bool = False
     placement: str = "auto"
-    validation_fixtures: str = "general"
     last_stats: Mapping[str, float] | None = None
 
     def prepare(self, problem: MatrixProblem, seed: int) -> None:

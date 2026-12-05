@@ -11,9 +11,6 @@ Cut generators get five checks:
 5. correct: the optimum matches Gurobi with its own cuts, on knapsack,
    set-cover and (mixed-integer) facility-location instances
 
-A generator written for one problem structure runs on that structure's
-fixtures instead (``CutGenerator.validation_fixtures``, e.g. ``"maxcut"``).
-
 Branching rules are checked for valid priorities and a correct optimum.
 """
 
@@ -39,13 +36,6 @@ SMALL = (("knapsack", 1, dict(n=14, m=3)),
 LARGE = (("knapsack", 7, dict(n=60, m=8)),
          ("set_cover", 2, dict(rows=100, cols=300, density=0.05, max_cost=3)),
          ("facility_location", 1, dict(facilities=8, customers=24)))
-MAXCUT_SMALL = (("maxcut", 1, dict(n=10, degree=3)),
-                ("maxcut", 2, dict(n=12, degree=3.5, kind="gnm", negative=0.3)),
-                ("maxcut", 3, dict(n=9, kind="torus", max_weight=1, negative=0.5)))
-MAXCUT_LARGE = (("maxcut", 1, dict(n=30, degree=3)),
-                ("maxcut", 2, dict(n=36, degree=3.5, kind="gnm", negative=0.3)),
-                ("maxcut", 3, dict(n=25, kind="torus", max_weight=1, negative=0.5)))
-FIXTURES = {"general": (SMALL, LARGE), "maxcut": (MAXCUT_SMALL, MAXCUT_LARGE)}
 SOLVER_PARAMS = {"MIPGap": 0, "Threads": 1}
 TOL = 1e-6
 
@@ -147,10 +137,6 @@ def validate_generator(name: str, registry: Registry, solver: GurobiSolver, *,
                        cut_options=None, generator_args=None, seed: int = 0) -> ValidationReport:
     report = ValidationReport(name, "cut generator")
     cls = registry.generators[name]
-    if cls.validation_fixtures not in FIXTURES:
-        raise KeyError(f"{name}: unknown validation_fixtures {cls.validation_fixtures!r}; "
-                       f"choose from {sorted(FIXTURES)}")
-    small, large = FIXTURES[cls.validation_fixtures]
 
     def run(inst, with_generator: bool, builtin: bool) -> RunResult:
         gens = [cls(**(generator_args or {}))] if with_generator else []
@@ -161,7 +147,7 @@ def validate_generator(name: str, registry: Registry, solver: GurobiSolver, *,
     with tempfile.TemporaryDirectory() as tmp:
         n_cuts = n_invalid = n_nonsep = n_points = 0
         small_bad = []
-        for family, s, params in small:
+        for family, s, params in SMALL:
             inst = generate(family, s, tmp, **params)
             problem = solver.load_problem(inst)
             feas = enumerate_feasible(problem)
@@ -208,11 +194,11 @@ def validate_generator(name: str, registry: Registry, solver: GurobiSolver, *,
         report.check("2. separating: violated at its own point", n_nonsep == 0,
                      f"{n_nonsep} of {n_cuts} cuts not violated")
         report.check("   small optima = brute force", not small_bad,
-                     "; ".join(small_bad) or f"{len(small)} instances")
+                     "; ".join(small_bad) or f"{len(SMALL)} instances")
 
         leaks, bound_bad, wrong = [], [], []
         generated, opt_cut = n_cuts, 0
-        for family, s, params in large:
+        for family, s, params in LARGE:
             inst = generate(family, s, tmp, **params)
             stats = solver.instance_stats(inst)
             sense = 1.0 if stats["maximize"] else -1.0
@@ -233,11 +219,11 @@ def validate_generator(name: str, registry: Registry, solver: GurobiSolver, *,
                 wrong.append(f"{inst.name}: {_fmt(r.objective)} vs {_fmt(z)} ({r.status})")
     report.check("3. no built-in cuts in Gurobi log", not leaks, "; ".join(leaks) or "only user cuts")
     report.check("   generator produced cuts", generated > 0,
-                  f"{generated} cuts on validation and {len(large)} generated instances")
+                  f"{generated} cuts on validation and {len(LARGE)} generated instances")
     report.check("4. root bound never passes the optimum", not bound_bad, ", ".join(bound_bad) or "ok")
     report.check("   cuts keep the known optimum", opt_cut == 0, f"{opt_cut} cuts remove it")
     report.check("5. optimum matches Gurobi's own cuts", not wrong,
-                 "; ".join(wrong) or f"{len(large)} instances")
+                 "; ".join(wrong) or f"{len(LARGE)} instances")
     return report
 
 

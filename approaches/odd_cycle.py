@@ -21,8 +21,14 @@ most violated inequality whenever one is violated by more than ``min_violation``
   ordinary shortest-path search of radius ``d_uv`` settles each survivor.
 
 The graph comes from verified model rows (``recover_maxcut_graph``), never from
-dimensions: an edge is a continuous variable tied to two binaries by all four XOR
-rows. On a model without such rows both generators return no cuts.
+dimensions. Besides the full form (all four XOR rows, ``y = XOR``) it accepts the
+one-sided forms found in MIPLIB's Max-Cut instances (Balanced Subgraph: ``toll-like``,
+``tanglegram4``, ``tanglegram6``): a variable tied only by ``y >= XOR`` may only be left
+out of ``F``, one tied only by ``y <= XOR`` may only be put in it, and a variable tied
+to ``1 - XOR`` is used as ``1 - y``. Such an edge has a single role, which is then its
+preferred role whatever it costs, and it is never the Case B edge; on a model where
+every edge is one-sided the two-case separator is Case A alone. On a model without
+such rows both generators return no cuts.
 """
 
 from __future__ import annotations
@@ -45,9 +51,18 @@ COEF_TOL = 1e-9      # tolerance when matching the XOR rows of the model
 # graph recovery
 # --------------------------------------------------------------------------------------
 
+OUT, IN, BOTH = 1, 2, 3     # roles an edge may take: outside F (y >= XOR), inside F (y <= XOR)
+
+
 @dataclass
 class MaxCutGraph:
-    """Simple graph whose edge ``e = (u, v)`` is the model variable ``edge_var[e]``.
+    """Loopless graph whose edge ``e = (u, v)`` is the model variable ``edge_var[e]``.
+
+    The edge value is ``y_e = x[edge_var[e]]``, or one minus that where ``flipped[e]``
+    (the rows tie the variable to ``1 - XOR``). ``roles[e]`` is ``OUT``, ``IN`` or
+    ``BOTH``: the sides on which the rows tie ``y_e`` to ``x_u XOR x_v``, hence the
+    roles in which an inequality may use the edge. Parallel edges are allowed (several
+    variables tied to one pair); two of them form a cycle of length two.
 
     Searches run on the 2-core (``core_vertices``, ``core_edges``, ``adj``): a vertex
     outside it lies on no cycle. The core depends on the graph only, not on the LP point.
@@ -56,29 +71,44 @@ class MaxCutGraph:
     vertex_var: np.ndarray                      # model variable of each graph vertex
     edges: list[tuple[int, int]]                # endpoints as graph vertex ids, u < v
     edge_var: np.ndarray                        # model variable of each edge
+    roles: np.ndarray | None = None             # OUT, IN or BOTH per edge (default: BOTH)
+    flipped: np.ndarray | None = None           # per edge: the variable is 1 - y (default: no)
     adj: list[list[tuple[int, int]]] = field(init=False)   # core adjacency: (neighbour, edge)
     core_vertices: list[int] = field(init=False)
     core_edges: list[int] = field(init=False)
+    single: list[int] = field(init=False)                  # core edges with no parallel edge
+    parallel: list[list[int]] = field(init=False)          # groups of parallel core edges
 
     def __post_init__(self) -> None:
         n = len(self.vertex_var)
-        full: list[dict[int, int]] = [{} for _ in range(n)]
+        m = len(self.edges)
+        self.roles = np.full(m, BOTH) if self.roles is None else np.asarray(self.roles, int)
+        self.flipped = np.zeros(m, bool) if self.flipped is None else np.asarray(self.flipped, bool)
+        incident: list[list[tuple[int, int]]] = [[] for _ in range(n)]
         for e, (u, v) in enumerate(self.edges):
-            if u == v or v in full[u]:
-                raise ValueError("MaxCutGraph needs a simple graph")
-            full[u][v] = e
-            full[v][u] = e
-        stack = [v for v in range(n) if len(full[v]) <= 1]
+            if not u < v:
+                raise ValueError("MaxCutGraph needs edges (u, v) with u < v")
+            incident[u].append((v, e))
+            incident[v].append((u, e))
+        alive = [True] * m
+        degree = [len(inc) for inc in incident]
+        stack = [v for v in range(n) if degree[v] <= 1]
         while stack:                            # peel vertices of degree <= 1
             v = stack.pop()
-            for w in list(full[v]):
-                del full[w][v]
-                if len(full[w]) == 1:
-                    stack.append(w)
-            full[v].clear()
-        self.adj = [sorted(nb.items()) for nb in full]
+            for w, e in incident[v]:
+                if alive[e]:
+                    alive[e] = False
+                    degree[w] -= 1
+                    if degree[w] == 1:
+                        stack.append(w)
+        self.adj = [sorted((w, e) for w, e in inc if alive[e]) for inc in incident]
         self.core_vertices = [v for v in range(n) if self.adj[v]]
-        self.core_edges = sorted({e for nb in self.adj for _, e in nb})
+        self.core_edges = [e for e in range(m) if alive[e]]
+        groups: dict[tuple[int, int], list[int]] = {}
+        for e in self.core_edges:
+            groups.setdefault(self.edges[e], []).append(e)
+        self.single = [g[0] for g in groups.values() if len(g) == 1]
+        self.parallel = [g for g in groups.values() if len(g) > 1]
 
     @property
     def num_vertices(self) -> int:
@@ -87,73 +117,107 @@ class MaxCutGraph:
     def point(self, x) -> tuple[list[float], list[float]]:
         """Edge values at ``x``: raw, and cleaned (clipped to [0, 1], snapped to 0, 1/2, 1)."""
         raw = np.asarray(x, float)[self.edge_var]
+        raw = np.where(self.flipped, 1.0 - raw, raw)
         y = np.clip(raw, 0.0, 1.0)
         y[y < SNAP] = 0.0
         y[y > 1.0 - SNAP] = 1.0
         y[np.abs(y - 0.5) < SNAP] = 0.5
         return raw.tolist(), y.tolist()
 
+    def active_edges(self, y: list[float]) -> list[int]:
+        """Core edges to search at edge values ``y``: of parallel edges, a cheapest per role.
 
-def graph_from_edges(n: int, edges) -> MaxCutGraph:
+        A pattern never needs another parallel edge: swapping it for the cheapest one in
+        the same role costs no more. (If one edge is the cheapest in both roles, no
+        two-edge cycle on that pair costs less than 1.)
+        """
+        out = list(self.single)
+        roles = self.roles
+        for group in self.parallel:
+            lo = min((e for e in group if roles[e] & OUT), key=y.__getitem__, default=None)
+            hi = max((e for e in group if roles[e] & IN), key=y.__getitem__, default=None)
+            if lo is not None:
+                out.append(lo)
+            if hi is not None and hi != lo:
+                out.append(hi)
+        return out
+
+
+def graph_from_edges(n: int, edges, roles=None, flipped=None) -> MaxCutGraph:
     """Graph on vertices ``0..n-1`` whose edge ``e`` is variable ``n + e`` (generator layout)."""
     edges = [(min(u, v), max(u, v)) for u, v in edges]
-    return MaxCutGraph(np.arange(n), edges, n + np.arange(len(edges)))
+    return MaxCutGraph(np.arange(n), edges, n + np.arange(len(edges)), roles, flipped)
+
+
+def _row_code(upper: bool, sp: bool, sq: bool, b: float) -> int | None:
+    """Which of the eight linking rows ``+-t + (+-p) + (+-q) <= b`` is (``sp``: p has +1)."""
+    if upper:                                   # an upper bound on t
+        if not sp and not sq and abs(b) <= COEF_TOL:
+            return 2                            # t <= p + q
+        if sp and sq and abs(b - 2.0) <= COEF_TOL:
+            return 3                            # t <= 2 - p - q
+        if sp != sq and abs(b - 1.0) <= COEF_TOL:
+            return 6 if sp else 7               # t <= 1 - p + q, t <= 1 + p - q
+    elif sp != sq:
+        if abs(b) <= COEF_TOL:
+            return 0 if sp else 1               # t >= p - q, t >= q - p
+    elif abs(b - (1.0 if sp else -1.0)) <= COEF_TOL:
+        return 4 if sp else 5                   # t >= p + q - 1, t >= 1 - p - q
+    return None
 
 
 def recover_maxcut_graph(problem: MatrixProblem) -> MaxCutGraph | None:
     """Edges proven by the model rows, or None when there are none.
 
-    A continuous variable ``y`` is an edge between binaries ``p`` and ``q`` only if all
-    four rows ``y >= p - q``, ``y >= q - p``, ``y <= p + q`` and ``y <= 2 - p - q`` are
-    present (up to positive scaling), which forces ``y = p XOR q`` at every integer
-    point. Rows on three continuous variables (triangle inequalities) and everything
-    else are ignored, so the odd-cycle inequalities of the recovered graph stay valid
-    whatever else the model contains. A variable tied to two different pairs is skipped,
-    and of several variables tied to one pair only the first is kept.
+    A variable ``t`` is an edge between two binaries ``p`` and ``q`` when rows on exactly
+    these three variables (coefficients equal up to sign) tie it to ``XOR = p XOR q``:
+
+    * ``t >= p - q`` and ``t >= q - p`` give ``t >= XOR`` (role ``OUT``);
+    * ``t <= p + q`` and ``t <= 2 - p - q`` give ``t <= XOR`` (role ``IN``); all four
+      rows force ``t = XOR`` at every integer point (``BOTH``);
+    * ``t >= p + q - 1`` and ``t >= 1 - p - q`` give ``1 - t <= XOR`` (flipped, ``IN``),
+      ``t <= 1 - p + q`` and ``t <= 1 + p - q`` give ``1 - t >= XOR`` (flipped, ``OUT``).
+
+    If one of the three variables is not binary it is ``t``; if all are binary, each is
+    tried. Everything else in the model is ignored (triangle rows, single rows of a
+    pair), so the odd-cycle inequalities of the recovered graph, used in the recovered
+    roles, stay valid whatever else the model contains. A variable tied to two different
+    pairs or in both the plain and the flipped way is skipped; several variables tied to
+    one pair are parallel edges.
     """
-    binary, integer = problem.is_binary, problem.is_integer
+    binary = problem.is_binary
     seen: dict[tuple[int, int, int], int] = {}
     for idx, val, rhs in problem.less_equal_rows():
         if len(idx) != 3:
             continue
-        cont = [k for k in range(3) if not integer[idx[k]]]
-        if len(cont) != 1:
+        scale = abs(val[0])
+        if scale == 0 or np.any(np.abs(np.abs(val) / scale - 1.0) > COEF_TOL):
             continue
-        k = cont[0]
-        rest = [j for j in range(3) if j != k]
-        if not (binary[idx[rest[0]]] and binary[idx[rest[1]]]) or val[k] == 0:
+        other = [k for k in range(3) if not binary[idx[k]]]
+        if len(other) > 1:
             continue
-        a, b = val / abs(val[k]), rhs / abs(val[k])
-        if np.any(np.abs(np.abs(a) - 1.0) > COEF_TOL):
-            continue
-        (p, sp), (q, sq) = sorted((int(idx[j]), bool(a[j] > 0)) for j in rest)
-        if p == q:
-            continue
-        if a[k] > 0:                            # upper bounds on y
-            if not sp and not sq and abs(b) <= COEF_TOL:
-                code = 2                        # y <= p + q
-            elif sp and sq and abs(b - 2.0) <= COEF_TOL:
-                code = 3                        # y <= 2 - p - q
-            else:
-                continue
-        elif sp != sq and abs(b) <= COEF_TOL:
-            code = 0 if sp else 1               # y >= p - q, y >= q - p
-        else:
-            continue
-        key = (int(idx[k]), p, q)
-        seen[key] = seen.get(key, 0) | (1 << code)
-    complete = sorted(key for key, mask in seen.items() if mask == 15)
-    pairs_of = Counter(key[0] for key in complete)
-    by_pair: dict[tuple[int, int], int] = {}
-    for yvar, p, q in complete:
-        if pairs_of[yvar] == 1:
-            by_pair.setdefault((p, q), yvar)
-    if not by_pair:
+        a, b = val / scale, rhs / scale
+        for k in other or range(3):
+            (p, sp), (q, sq) = sorted((int(idx[j]), bool(a[j] > 0)) for j in range(3) if j != k)
+            code = None if p == q else _row_code(a[k] > 0, sp, sq, b)
+            if code is not None:
+                key = (int(idx[k]), p, q)
+                seen[key] = seen.get(key, 0) | (1 << code)
+    complete = []
+    for (var, p, q), mask in sorted(seen.items()):
+        plain = (OUT if mask & 3 == 3 else 0) | (IN if mask & 12 == 12 else 0)
+        flip = (IN if mask & 48 == 48 else 0) | (OUT if mask & 192 == 192 else 0)
+        if bool(plain) != bool(flip):
+            complete.append((var, p, q, plain or flip, bool(flip)))
+    pairs_of = Counter(c[0] for c in complete)
+    complete = [c for c in complete if pairs_of[c[0]] == 1]
+    if not complete:
         return None
-    vertex_var = np.array(sorted({v for pair in by_pair for v in pair}), int)
+    vertex_var = np.array(sorted({v for c in complete for v in c[1:3]}), int)
     local = {int(v): i for i, v in enumerate(vertex_var)}
-    edges = sorted((local[p], local[q], yvar) for (p, q), yvar in by_pair.items())
-    return MaxCutGraph(vertex_var, [(u, v) for u, v, _ in edges], np.array([e[2] for e in edges], int))
+    edges = sorted((local[p], local[q], var, roles, flipped) for var, p, q, roles, flipped in complete)
+    return MaxCutGraph(vertex_var, [(u, v) for u, v, *_ in edges], np.array([e[2] for e in edges], int),
+                       np.array([e[3] for e in edges], int), np.array([e[4] for e in edges], bool))
 
 
 # --------------------------------------------------------------------------------------
@@ -209,10 +273,11 @@ def _closed_walk(pred, source: int, target: int):
 def odd_simple_cycles(verts, edges, roles) -> list[tuple[list[int], list[int]]]:
     """Odd simple cycles of a closed walk; ``edges[i]`` joins ``verts[i]`` and ``verts[i+1]``.
 
-    The walk is cut at every repeated vertex into simple cycles and two-edge pieces
-    that use one edge back and forth. An odd walk has an odd piece; an odd two-edge
-    piece uses its edge in both roles and costs exactly 1, so if the walk costs less
-    than 1 an odd *cycle* of at most the walk's cost is among the pieces returned.
+    The walk is cut at every repeated vertex into simple cycles (two parallel edges
+    count as one) and two-edge pieces that use one edge back and forth. An odd walk has
+    an odd piece; an odd back-and-forth piece uses its edge in both roles and costs
+    exactly 1, so if the walk costs less than 1 an odd *cycle* of at most the walk's
+    cost is among the pieces returned.
     """
     out = []
     path, pos = [verts[0]], {verts[0]: 0}
@@ -232,7 +297,7 @@ def odd_simple_cycles(verts, edges, roles) -> list[tuple[list[int], list[int]]]:
         for w in path[j + 1:]:
             del pos[w]
         del path[j + 1:]
-        if len(ce) >= 3 and sum(cr) & 1:
+        if sum(cr) & 1 and (len(ce) >= 3 or ce[0] != ce[1]):
             out.append((ce, cr))
     return out
 
@@ -250,9 +315,15 @@ class SeparationResult:
         return self.inequalities[0][0] if self.inequalities else 0.0
 
     def cuts(self, graph: MaxCutGraph, family: str) -> list[Cut]:
-        ev = graph.edge_var
-        return [Cut({**{int(ev[e]): 1.0 for e in F}, **{int(ev[e]): -1.0 for e in N}},
-                    float(len(F) - 1), family) for _, F, N in self.inequalities]
+        """The inequalities on the model variables (``y_e`` is ``1 - variable`` on a flipped edge)."""
+        ev, flipped = graph.edge_var, graph.flipped
+        out = []
+        for _, F, N in self.inequalities:
+            coefs = {int(ev[e]): -1.0 if flipped[e] else 1.0 for e in F}
+            coefs.update((int(ev[e]), 1.0 if flipped[e] else -1.0) for e in N)
+            rhs = len(F) - 1 - int(flipped[list(F)].sum()) + int(flipped[list(N)].sum())
+            out.append(Cut(coefs, float(rhs), family))
+        return out
 
 
 class _Pool:
@@ -314,10 +385,12 @@ def separate_classical(graph: MaxCutGraph, x, min_violation: float = 1e-6) -> Se
     raw, y = graph.point(x)
     limit = 1.0 - min_violation
     stats: Counter = Counter()
+    allowed = graph.roles.tolist()
     arcs: list[list[tuple[int, float, int]]] = [[] for _ in range(2 * graph.num_vertices)]
-    for e in graph.core_edges:
+    for e in graph.active_edges(y):
         u, v = graph.edges[e]
-        even, odd = y[e], 1.0 - y[e]
+        even = y[e] if allowed[e] & OUT else limit
+        odd = 1.0 - y[e] if allowed[e] & IN else limit
         if even < limit:                        # e outside F: parity kept
             arcs[2 * u].append((2 * v, even, e))
             arcs[2 * u + 1].append((2 * v + 1, even, e))
@@ -353,14 +426,21 @@ def separate_two_case(graph: MaxCutGraph, x, min_violation: float = 1e-6, *, cas
     limit = 1.0 - min_violation
     stats: Counter = Counter()
     edges, adj, n = graph.edges, graph.adj, graph.num_vertices
-    d = [min(v, 1.0 - v) for v in y]                 # cost of the preferred role
-    pi = [1 if v > 0.5 else 0 for v in y]            # preferred role (a tie at 1/2 takes role 0)
+    allowed = graph.roles.tolist()
+    # Preferred role (a tie at 1/2 takes role 0; an edge with one role has no choice) and its
+    # cost. Edges that are not searched cost infinity.
+    pi = [int(v > 0.5) if r == BOTH else int(r == IN) for v, r in zip(y, allowed)]
+    d = [math.inf] * len(edges)
+    for e in graph.active_edges(y):
+        d[e] = 1.0 - y[e] if pi[e] else y[e]
+    # A one-role edge can cost up to 1; from `limit` on it is in no violated pattern.
+    live = [e for e in graph.core_edges if d[e] < limit]
     pool = _Pool()
 
     # Sweep the edges in increasing d with union-find. An edge whose endpoints are not yet
     # connected by strictly cheaper edges has no detour cheaper than itself (Case B), and
     # the edges that merge two components form a minimum-d spanning forest (Case A labels).
-    order = sorted(graph.core_edges, key=d.__getitem__)
+    order = sorted(live, key=d.__getitem__)
     parent = list(range(n))
 
     def find(a: int) -> int:
@@ -379,7 +459,7 @@ def separate_two_case(graph: MaxCutGraph, x, min_violation: float = 1e-6, *, cas
         if case_b and group_d > min_violation:
             for e in order[i:j]:                     # query the whole group before merging it
                 u, v = edges[e]
-                if find(u) == find(v):
+                if allowed[e] == BOTH and find(u) == find(v):
                     candidates.append(e)
         for e in order[i:j]:
             u, v = edges[e]
@@ -407,7 +487,7 @@ def separate_two_case(graph: MaxCutGraph, x, min_violation: float = 1e-6, *, cas
         if local_flips:
             bad = [0] * n
             deg = [0] * n
-            for e in graph.core_edges:
+            for e in live:
                 u, v = edges[e]
                 deg[u] += 1
                 deg[v] += 1
@@ -422,18 +502,19 @@ def separate_two_case(graph: MaxCutGraph, x, min_violation: float = 1e-6, *, cas
                 label[v] ^= 1                        # strictly fewer disagreements in total
                 bad[v] = deg[v] - bad[v]
                 for w, e in adj[v]:
+                    if d[e] >= limit:
+                        continue
                     if label[v] ^ label[w] != pi[e]:
                         bad[w] += 1
                         if 2 * bad[w] > deg[w]:
                             work.append(w)
                     else:
                         bad[w] -= 1
-        disagree = [e for e in graph.core_edges
-                    if label[edges[e][0]] ^ label[edges[e][1]] != pi[e]]
+        disagree = [e for e in live if label[edges[e][0]] ^ label[edges[e][1]] != pi[e]]
         stats["disagreements"] = len(disagree)
         if disagree:
             arcs: list[list[tuple[int, float, int]]] = [[] for _ in range(2 * n)]
-            for e in graph.core_edges:
+            for e in live:
                 u, v = edges[e]
                 c, r = d[e], pi[e]
                 arcs[2 * u].append((2 * v + r, c, e))
@@ -450,7 +531,7 @@ def separate_two_case(graph: MaxCutGraph, x, min_violation: float = 1e-6, *, cas
     if candidates:
         radius = max(d[e] for e in candidates) - min_violation
         plain: list[list[tuple[int, float, int]]] = [[] for _ in range(n)]
-        for e in graph.core_edges:
+        for e in live:
             if d[e] < radius:
                 u, v = edges[e]
                 plain[u].append((v, d[e], e))
@@ -486,8 +567,43 @@ class _OddCycleCuts(CutGenerator):
     """Shared wrapper: recover the graph once, separate at the root, publish counters."""
 
     placement = "node"
-    validation_fixtures = "maxcut"
     reported: tuple[str, ...] = ("sources", "settled")     # counters published in last_stats
+
+    @staticmethod
+    def validation_example():
+        """A 5-cycle and a 4-cycle in the full form, a one-sided triangle, and a point
+        violated on all three.
+
+        All five edges of the odd cycle at 1 violate ``sum y <= 4`` by 1 (all roles
+        preferred); the 4-cycle at (0.40, 0.05, 0.05, 0.05) violates the inequality
+        with only its first edge in ``F`` by 0.25 (one non-preferred role). The triangle
+        is in MIPLIB's Balanced Subgraph form: binary ``z`` with ``z >= 1 - XOR`` on its
+        first edge and ``z >= XOR`` on the other two, so one ``z`` must be 1; all three
+        at 0 violate ``z_1 + z_2 + z_3 >= 1`` by 1.
+        """
+        edges = [(0, 1), (1, 2), (2, 3), (3, 4), (0, 4), (5, 6), (6, 7), (7, 8), (5, 8)]
+        triangle = [(9, 10), (10, 11), (9, 11)]
+        n, m = 12, len(edges)
+        rows, senses, rhs = [], [], []
+        for e, (u, v) in enumerate(edges):
+            for coef, sense, b in (([1, -1, 1], ">", 0.0), ([1, 1, -1], ">", 0.0),
+                                   ([1, -1, -1], "<", 0.0), ([1, 1, 1], "<", 2.0)):
+                rows.append((np.array([n + e, u, v]), np.array(coef, float)))
+                senses.append(sense)
+                rhs.append(b)
+        for e, (u, v) in enumerate(triangle):
+            for coef, sense, b in ((([1, 1, 1], ">", 1.0), ([-1, 1, 1], "<", 1.0)) if e == 0 else
+                                   (([1, -1, 1], ">", 0.0), ([1, 1, -1], ">", 0.0))):
+                rows.append((np.array([n + m + e, u, v]), np.array(coef, float)))
+                senses.append(sense)
+                rhs.append(b)
+        size = n + m + 3
+        is_integer = np.ones(size, bool)
+        is_integer[n:n + m] = False
+        problem = MatrixProblem(np.concatenate([np.zeros(n), np.ones(m), -np.ones(3)]), tuple(rows),
+                                tuple(senses), np.array(rhs), np.zeros(size), np.ones(size), is_integer,
+                                maximize=True)
+        return problem, np.concatenate([np.full(n, 0.5), np.ones(5), [0.40, 0.05, 0.05, 0.05], np.zeros(3)])
 
     def __init__(self, min_violation: float = 1e-4, root_only: bool = True):
         self.min_violation = min_violation

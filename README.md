@@ -10,7 +10,6 @@ approaches/         EDIT  one file per approach: cut generators and branching ru
   _template_branching.py    copied by `python run.py new-approach NAME --kind branching`
   cmir.py                   example cut generator (c-MIR on single binary rows)
   objective_priority.py     example branching rule
-  odd_cycle.py              exact odd-cycle separation for Max-Cut models, classical and two-case
 configs/            EDIT  experiments as TOML: instances × strategies × branching × seeds
 notebooks/workbench.ipynb  interactive: validate, benchmark and explore results
 
@@ -23,7 +22,7 @@ src/branchcut/      FIXED  the pipeline
   pipeline/                 registry (discovery), config, validation gate, benchmark runner, replay, report
   cli.py                    `python run.py ...`
 tests/              FIXED  pipeline tests, plus a gate that validates every file in approaches/
-  test_odd_cycle*.py        tests and the two experiments of the odd-cycle approach
+  test_odd_cycle*.py        tests of the odd-cycle approach; its two experiments with `-m benchmark`
 data/  results/            instances and outputs (git-ignored)
 ```
 
@@ -38,12 +37,8 @@ python run.py list                          # approaches, baselines, branching r
 python run.py validate                      # correctness checks for every approach
 python run.py bench configs/smoke.toml      # about 20 s; writes results/smoke/<timestamp>/
 python run.py report results/smoke          # re-print the latest summary
-python -m pytest                            # pipeline tests, the approach gate and the odd-cycle experiments
-python -m pytest -m "not benchmark"         # the same without the experiments (about 15 s)
+python -m pytest                            # pipeline tests and the approach gate
 ```
-
-`python -m pytest` also runs the two odd-cycle experiments (`tests/test_odd_cycle_benchmark.py`,
-roughly 30 to 45 minutes) and prints their reports at the end.
 
 Alternatively, `python -m pip install -e ".[test]"` installs the package and a `branchcut` command that works like `python run.py`.
 
@@ -100,6 +95,8 @@ Every result in the report must use these settings, so runs from different teamm
 | Gurobi | `gurobipy==13.0.3` |
 | hardware | MIT Engaging, partition `mit_normal`, AMD EPYC 9474F nodes only: `#SBATCH --exclude=node[1620-1625],node[2502-2513],node[2704-2705]`, 1 CPU per job |
 
+One exception to the instance set: `odd_cycle_classical` and `odd_cycle_two_case` act only on models with Max-Cut linking rows, and none of the 30 instances has one, so they are benchmarked on Max-Cut instances of the Biq Mac Library and on the three Max-Cut instances of the MIPLIB 2017 collection (`toll-like`, `tanglegram6`, `tanglegram4`) in [configs/odd_cycle_maxcut.toml](configs/odd_cycle_maxcut.toml) with every other setting above unchanged. That config's header explains its arms.
+
 ## Commands
 
 | command | what it does |
@@ -110,6 +107,7 @@ Every result in the report must use these settings, so runs from different teamm
 | `replay CONFIG [--strategies LABEL ...] [--lp-rounds N] [--repeats N] [--points DIR]` | record root LP points and run the config's cut strategies on the same points: time, strongest violation, cuts found |
 | `report DIR` | rebuild `summary.md` and `runs.csv` for a run, or for the latest run of an experiment |
 | `fetch-miplib NAME ... \| --benchmark-list data/benchmark-v2.test [--limit N]` | download MIPLIB 2017 instances into `data/miplib/` |
+| `fetch-biqmac NAME ...` | download Biq Mac Library Max-Cut graphs into `data/biqmac/` |
 | `new-approach NAME [--kind cuts\|branching]` | scaffold a new approach file |
 
 ## Design notes and limits
@@ -123,6 +121,7 @@ Every result in the report must use these settings, so runs from different teamm
 ## Data sources
 
 - [MIPLIB 2017](https://miplib.zib.de/) (`data/benchmark-v2.test` lists the benchmark set)
+- [Biq Mac Library](https://biqmac.aau.at/biqmaclib.html) (Max-Cut graphs; load with a `biqmac` scenario)
 - [Lehigh mixed-integer programming instances](https://coral.ise.lehigh.edu/data-sets/mixed-integer-instances/) (load with a `files` scenario)
 
 Check each source's terms and cite the selected instances in project reports.

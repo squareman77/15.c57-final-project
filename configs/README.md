@@ -47,6 +47,11 @@ names = ["pk1", "gen-ip054"]        # and/or list = "data/benchmark-v2.test", li
 label = "easy"                      # family name in reports (default "miplib")
 
 [[scenarios]]
+family = "biqmac"                   # Biq Mac Library Max-Cut graphs; fetch first: python run.py fetch-biqmac NAME ...
+names = ["pm1s_80.0", "t2g10_5555"] # built into the maxcut model below
+label = "ising"                     # family name in reports (default "biqmac")
+
+[[scenarios]]
 family = "files"                    # any .mps / .mps.gz / .lp files
 paths = ["data/lehigh/*.mps.gz"]
 label = "lehigh"                    # family name in reports
@@ -67,4 +72,4 @@ Generator parameters: `knapsack(n, m, tightness)`, `set_cover(rows, cols, densit
 | `smoke.toml` | about 20 s; every baseline, both example approaches, a variant, two branching rules |
 | `families.toml` | 15 instances × 8 strategies × 3 seeds across the three generated families (roughly an hour) |
 | `miplib.toml` | small MIPLIB 2017 benchmark instances (download them first) |
-| `maxcut_odd_cycle.toml` | sparse Max-Cut: stock Gurobi vs. the classical and the two-case odd-cycle separator at the root, as a benchmark (`bench`) and on identical root LP points (`replay`); `python -m pytest` runs both |
+| `odd_cycle_maxcut.toml` | Max-Cut instances of the Biq Mac Library (sparse random graphs, Ising grids) and MIPLIB's three Max-Cut instances: stock Gurobi vs. the classical and the two-case odd-cycle separator at the root, as a benchmark (`bench`) and on identical root LP points (`replay`); shared settings |

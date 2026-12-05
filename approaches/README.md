@@ -17,6 +17,17 @@ remaining nonzero coefficients on free variables are skipped. It is heuristic:
 the cut family is general, but a particular instance may produce no violated
 cuts.
 
+`odd_cycle_classical` and `odd_cycle_two_case` are exact root separators for the
+odd-cycle inequalities of Max-Cut models: the `maxcut` and `biqmac` scenario
+families and MIPLIB's Balanced Subgraph instances (`toll-like`, `tanglegram4`,
+`tanglegram6`).
+They recover the graph from the XOR linking rows of each edge variable (all
+four, or the two of one side as in the MIPLIB instances, where an edge can then
+be used on that side only) and return no cuts on any other model. The classical
+one searches the doubled graph from every vertex; the two-case one uses that a
+violated pattern has at most one edge in its costlier role. `python run.py
+replay` compares them on identical root LP points.
+
 ```python
 from branchcut.api import Cut, CutGenerator, SeparationContext
 
@@ -24,7 +35,6 @@ class MyCuts(CutGenerator):
     name = "my_cuts"          # label in configs; letters, digits, _ and -
     needs_tableau = False     # True: called in root LP rounds with ctx.tableau
     placement = "auto"        # "auto" | "root" | "node" | "both"
-    validation_fixtures = "general"   # or "maxcut": instances the validation gate uses
     last_stats = None         # optional: counters of the latest call, reported by `replay`
 
     def prepare(self, problem, seed): ...         # once per solve (optional)
@@ -83,13 +93,8 @@ Gurobi has no branching callback, so rules are static: a variable selection stra
 
 Branching rules must produce priorities Gurobi accepts and the correct optimum.
 
-A generator for one problem structure must return no cuts on any other model, so the
-general fixtures would validate nothing (and check 3 would fail). Such a generator sets
-`validation_fixtures` to its structure's fixture set and runs the same five checks there.
-`"maxcut"` uses small and medium Max-Cut instances; "feasible points enumerated" then means
-every vertex partition, with the edge variables it implies.
-
 Domain-specific cut generators may provide a static `validation_example()` method
 that returns `(MatrixProblem, relaxation_point)`. The validation gate uses it to
 exercise the cut on a representative small structure in addition to its standard
-knapsack, set-cover and facility-location cases.
+knapsack, set-cover and facility-location cases. The example may have continuous
+variables if every binary assignment fixes them (as `y = x_u XOR x_v` does).

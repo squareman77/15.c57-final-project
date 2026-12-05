@@ -9,8 +9,8 @@ from branchcut.core.cuts import Cut
 from branchcut.pipeline.config import load_config
 from branchcut.pipeline.registry import parse_cuts, resolve_strategy
 from branchcut.pipeline.report import gap_closed, sgm
-from branchcut.scenarios import build_instances
-from branchcut.scenarios.generators import FAMILIES, generate, maxcut, maxcut_graph
+from branchcut.scenarios import biqmac, build_instances
+from branchcut.scenarios.generators import FAMILIES, generate, maxcut, maxcut_graph, maxcut_model
 from branchcut.solver import RunSpec
 
 
@@ -51,6 +51,19 @@ def test_maxcut_model_rows(params, edges):
     np.testing.assert_array_equal(problem.objective, np.concatenate([np.zeros(n), weights]))
     with pytest.raises(ValueError):
         maxcut_graph(n=10, kind="torus", seed=0)                   # not a perfect square
+
+
+def test_biqmac_graph_file_becomes_a_maxcut_model(solver, tmp_path):
+    (tmp_path / "tiny").write_text("4 5\n1 2 3\n2 3 -1\n4 3 2\n1 4 5\n3 1 7\n", encoding="utf-8")
+    n, edges, weights = biqmac.read_graph(tmp_path / "tiny")
+    assert (n, edges, weights.tolist()) == (4, [(0, 1), (0, 2), (0, 3), (1, 2), (2, 3)], [3, 7, 5, -1, 2])
+    (inst,) = build_instances([dict(family="biqmac", names=["tiny"], directory=tmp_path, label="rudy")], tmp_path)
+    assert (inst.name, inst.family, inst.source) == ("tiny", "rudy", "biqmac")
+    np.testing.assert_array_equal(solver.load_problem(inst).dense_rows(), maxcut_model(n, edges, weights).dense_rows())
+    r = solver.solve(RunSpec(inst, builtin_cuts=True, solver_params={"MIPGap": 0}))
+    assert r.objective == 15                               # vertex 1 against the rest: 3 + 7 + 5
+    with pytest.raises(FileNotFoundError, match="fetch-biqmac"):
+        build_instances([dict(family="biqmac", names=["absent"], directory=tmp_path)], tmp_path)
 
 
 def test_cut_from_dense_and_violation():

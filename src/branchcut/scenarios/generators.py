@@ -139,7 +139,11 @@ def maxcut(n: int = 40, degree: float = 3, kind: str = "regular", max_weight: in
     ``y_uv <= x_u + x_v``, ``y_uv <= 2 - x_u - x_v``, plus the four triangle inequalities
     of every triangle of the graph. Variables are ``x`` first, then ``y`` in edge order.
     """
-    edges, weights = maxcut_graph(n, degree, kind, max_weight, negative, seed=seed)
+    return maxcut_model(n, *maxcut_graph(n, degree, kind, max_weight, negative, seed=seed))
+
+
+def maxcut_model(n: int, edges, weights) -> MatrixProblem:
+    """The Max-Cut model of ``maxcut`` for a given simple graph: edges ``(u, v)``, ``u < v``."""
     m = len(edges)
     rows, senses, rhs = [], [], []
 
@@ -167,7 +171,7 @@ def maxcut(n: int = 40, degree: float = 3, kind: str = "regular", max_weight: in
                 add(tri, [1, -1, -1], "<", 0.0)
                 add(tri, [-1, 1, -1], "<", 0.0)
                 add(tri, [-1, -1, 1], "<", 0.0)
-    objective = np.concatenate([np.zeros(n), weights])
+    objective = np.concatenate([np.zeros(n), np.asarray(weights, float)])
     is_integer = np.concatenate([np.ones(n, bool), np.zeros(m, bool)])
     return MatrixProblem(objective, tuple(rows), tuple(senses), np.array(rhs, float),
                          np.zeros(n + m), np.ones(n + m), is_integer, maximize=True)

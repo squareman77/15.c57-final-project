@@ -105,6 +105,12 @@ def cmd_fetch(args) -> int:
     return 0
 
 
+def cmd_fetch_biqmac(args) -> int:
+    from branchcut.scenarios import biqmac
+    biqmac.fetch(args.names, Path(args.data) / "biqmac", overwrite=args.overwrite)
+    return 0
+
+
 def cmd_new(args) -> int:
     if not re.fullmatch(r"[a-z][a-z0-9_]*", args.name):
         print("name must be lower_snake_case")
@@ -156,6 +162,9 @@ def main(argv=None) -> int:
     p.add_argument("--benchmark-list", help="take names from a .test list, e.g. data/benchmark-v2.test")
     p.add_argument("--limit", type=int, help="with --benchmark-list: first N names only")
     p.add_argument("--overwrite", action="store_true")
+    p = sub.add_parser("fetch-biqmac", help="download Biq Mac Library Max-Cut graphs into data/biqmac")
+    p.add_argument("names", nargs="+")
+    p.add_argument("--overwrite", action="store_true")
     p = sub.add_parser("new-approach", help="create approaches/<name>.py from a template")
     p.add_argument("name")
     p.add_argument("--kind", choices=sorted(TEMPLATES), default="cuts")
@@ -163,7 +172,7 @@ def main(argv=None) -> int:
     args = parser.parse_args(argv)
     handler = {"list": cmd_list, "validate": cmd_validate, "bench": cmd_bench, "replay": cmd_replay,
                "report": cmd_report,
-               "fetch-miplib": cmd_fetch, "new-approach": cmd_new}[args.command]
+               "fetch-miplib": cmd_fetch, "fetch-biqmac": cmd_fetch_biqmac, "new-approach": cmd_new}[args.command]
     return handler(args)
 
 

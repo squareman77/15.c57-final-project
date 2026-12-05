@@ -21,4 +21,5 @@ where = ["src"]
 [tool.pytest.ini_options]
 pythonpath = ["src"]
 testpaths = ["tests"]
-markers = ["benchmark: the odd-cycle experiments (long); skip with -m 'not benchmark'"]
+markers = ["benchmark: the odd-cycle experiments (hours); run with -m benchmark"]
+addopts = "-m 'not benchmark'"
