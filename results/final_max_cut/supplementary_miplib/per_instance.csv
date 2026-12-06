@@ -1,0 +1,4 @@
+instance,instance group,binary variables,variables,constraints,best objective found,backend+odd_cycle_two_case: solved (of 3),backend+odd_cycle_two_case: avg time (s),backend+odd_cycle_classical: solved (of 3),backend+odd_cycle_classical: avg time (s),backend: solved (of 3),backend: avg time (s),backend_precrush: solved (of 3),backend_precrush: avg time (s)
+toll-like,miplib_maxcut,0,2883,4408,610.0,2,376.55,1,496.79,1,585.11,1,594.83
+tanglegram6,miplib_maxcut,0,9182,17712,1224.0,3,0.59,3,0.73,3,0.31,3,0.31
+tanglegram4,miplib_maxcut,0,56048,110404,10696.0,3,8.7,3,15.7,3,3.03,3,3.15

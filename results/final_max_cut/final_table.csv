@@ -1,8 +1,8 @@
 instance group,instances,strategy,Gurobi's own cuts,Gurobi presolve,PreCrush,our cuts,when our cuts are added,where in the search,fair comparison,runs,solved,hit time limit,errors,avg time (s),time vs backend,time vs backend_precrush,avg nodes,our cuts added per run,time spent finding cuts (%)
-all,13,backend+odd_cycle_two_case,on,on,on,"odd-cycle, two-case separator",during the solve (Gurobi callback),root node only,backend_precrush,39,38,1,0,12.7,0.507,0.473,144.0,381.0,23.8
-all,13,backend+odd_cycle_classical,on,on,on,"odd-cycle, classical separator",during the solve (Gurobi callback),root node only,backend_precrush,39,37,2,0,20.0,0.799,0.746,185.0,377.0,36.6
-all,13,backend,on,on,off,none,-,-,-,39,36,3,0,25.1,1.0,0.933,1680.0,0.0,0.0
-all,13,backend_precrush,on,on,on,none,-,-,backend,39,36,3,0,26.9,1.07,1.0,1120.0,0.0,0.0
+biqmac (all),10,backend+odd_cycle_two_case,on,on,on,"odd-cycle, two-case separator",during the solve (Gurobi callback),root node only,backend_precrush,30,30,0,0,11.6,0.387,0.356,145.0,450.0,24.3
+biqmac (all),10,backend+odd_cycle_classical,on,on,on,"odd-cycle, classical separator",during the solve (Gurobi callback),root node only,backend_precrush,30,30,0,0,19.1,0.637,0.586,205.0,415.0,35.9
+biqmac (all),10,backend,on,on,off,none,-,-,-,30,29,1,0,30.0,1.0,0.919,3050.0,0.0,0.0
+biqmac (all),10,backend_precrush,on,on,on,none,-,-,backend,30,29,1,0,32.7,1.09,1.0,1860.0,0.0,0.0
 biqmac_sparse,6,backend+odd_cycle_two_case,on,on,on,"odd-cycle, two-case separator",during the solve (Gurobi callback),root node only,backend_precrush,18,18,0,0,24.8,0.261,0.226,452.0,568.0,11.3
 biqmac_sparse,6,backend+odd_cycle_classical,on,on,on,"odd-cycle, classical separator",during the solve (Gurobi callback),root node only,backend_precrush,18,18,0,0,32.2,0.339,0.293,396.0,578.0,22.5
 biqmac_sparse,6,backend,on,on,off,none,-,-,-,18,17,1,0,95.1,1.0,0.865,7990.0,0.0,0.0
@@ -11,7 +11,3 @@ biqmac_ising,4,backend+odd_cycle_two_case,on,on,on,"odd-cycle, two-case separato
 biqmac_ising,4,backend+odd_cycle_classical,on,on,on,"odd-cycle, classical separator",during the solve (Gurobi callback),root node only,backend_precrush,12,12,0,0,8.51,1.81,1.84,72.6,171.0,56.0
 biqmac_ising,4,backend,on,on,off,none,-,-,-,12,12,0,0,4.69,1.0,1.01,715.0,0.0,0.0
 biqmac_ising,4,backend_precrush,on,on,on,none,-,-,backend,12,12,0,0,4.63,0.988,1.0,199.0,0.0,0.0
-miplib_maxcut,3,backend+odd_cycle_two_case,on,on,on,"odd-cycle, two-case separator",during the solve (Gurobi callback),root node only,backend_precrush,9,8,1,0,17.0,1.25,1.23,142.0,149.0,22.1
-miplib_maxcut,3,backend+odd_cycle_classical,on,on,on,"odd-cycle, classical separator",during the solve (Gurobi callback),root node only,backend_precrush,9,7,2,0,23.3,1.72,1.69,130.0,250.0,39.0
-miplib_maxcut,3,backend,on,on,off,none,-,-,-,9,7,2,0,13.6,1.0,0.985,221.0,0.0,0.0
-miplib_maxcut,3,backend_precrush,on,on,on,none,-,-,backend,9,7,2,0,13.8,1.02,1.0,200.0,0.0,0.0

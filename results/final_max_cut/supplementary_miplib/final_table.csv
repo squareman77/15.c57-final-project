@@ -1,0 +1,5 @@
+instance group,instances,strategy,Gurobi's own cuts,Gurobi presolve,PreCrush,our cuts,when our cuts are added,where in the search,fair comparison,runs,solved,hit time limit,errors,avg time (s),time vs backend,time vs backend_precrush,avg nodes,our cuts added per run,time spent finding cuts (%)
+miplib_maxcut,3,backend+odd_cycle_two_case,on,on,on,"odd-cycle, two-case separator",during the solve (Gurobi callback),root node only,backend_precrush,9,8,1,0,17.0,1.25,1.23,142.0,149.0,22.1
+miplib_maxcut,3,backend+odd_cycle_classical,on,on,on,"odd-cycle, classical separator",during the solve (Gurobi callback),root node only,backend_precrush,9,7,2,0,23.3,1.72,1.69,130.0,250.0,39.0
+miplib_maxcut,3,backend,on,on,off,none,-,-,-,9,7,2,0,13.6,1.0,0.985,221.0,0.0,0.0
+miplib_maxcut,3,backend_precrush,on,on,on,none,-,-,backend,9,7,2,0,13.8,1.02,1.0,200.0,0.0,0.0
