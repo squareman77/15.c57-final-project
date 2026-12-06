@@ -1,0 +1,14 @@
+instance,instance group,binary variables,variables,constraints,best objective found,backend+odd_cycle_two_case: solved (of 3),backend+odd_cycle_two_case: avg time (s),backend+odd_cycle_classical: solved (of 3),backend+odd_cycle_classical: avg time (s),backend: solved (of 3),backend: avg time (s),backend_precrush: solved (of 3),backend_precrush: avg time (s)
+pm1s_80.0,biqmac_sparse,80,396,1560,79.0,3,1.52,3,4.07,3,13.23,3,11.55
+pm1s_80.1,biqmac_sparse,80,396,1596,85.0,3,5.28,3,5.65,3,13.47,3,15.05
+w01_100.0,biqmac_sparse,100,595,2620,651.0,3,49.44,3,66.33,3,191.96,3,304.44
+w01_100.1,biqmac_sparse,100,595,2656,719.0,3,39.12,3,20.63,3,164.01,3,200.18
+pm1s_100.0,biqmac_sparse,100,595,2620,127.0,3,144.03,3,301.74,2,494.95,2,525.95
+pw01_100.0,biqmac_sparse,100,595,2620,2019.0,3,62.54,3,89.01,3,241.31,3,284.86
+t2g20_5555,biqmac_ising,400,1200,3200,24838942.0,3,1.38,3,5.51,3,2.92,3,2.86
+t2g20_6666,biqmac_ising,400,1200,3200,29290570.0,3,2.63,3,5.52,3,2.96,3,3.91
+t3g6_5555,biqmac_ising,216,864,2592,17434469.0,3,3.55,3,8.85,3,4.99,3,2.11
+t3g6_6666,biqmac_ising,216,864,2592,20217380.0,3,7.9,3,18.6,3,10.27,3,16.06
+toll-like,miplib_maxcut,0,2883,4408,610.0,2,376.55,1,496.79,1,585.11,1,594.83
+tanglegram6,miplib_maxcut,0,9182,17712,1224.0,3,0.59,3,0.73,3,0.31,3,0.31
+tanglegram4,miplib_maxcut,0,56048,110404,10696.0,3,8.7,3,15.7,3,3.03,3,3.15

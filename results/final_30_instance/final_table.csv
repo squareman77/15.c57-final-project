@@ -1,0 +1,12 @@
+strategy,Gurobi's own cuts,Gurobi presolve,PreCrush,when our cuts are added,fair comparison,solved (of 90),hit time limit,avg time (s),avg nodes,root gap closed (%),our cuts added per run,time spent finding cuts (%),source report
+backend+aggregation_mir,on,on,off,before the solve,backend,65,25,99.9,30537,35.6,10,0.156,miplib_main_backend_plus
+backend_precrush,on,on,on,no cuts of ours,backend,60,30,104,31041,35.7,0,0,miplib_main_backend_plus
+backend,on,on,off,no cuts of ours,-,63,27,106,32203,35.5,0,0,miplib_main
+backend+conflict_clique,on,on,on,during the solve,backend_precrush,61,29,124,30337,36.1,27.7,6.36,miplib_main_backend_plus
+backend+aggregation_mir+conflict_clique,on,on,on,before and during,backend_precrush,61,29,130,30809,36.0,37.8,6.2,miplib_main_backend_plus
+none,off,off,n/a,no cuts of ours,-,53,37,166,150300,0.858,0,0,miplib_main
+aggregation_mir,off,off,n/a,before the solve,none,53,37,179,153234,1.01,10,0.112,miplib_main_approaches
+conflict_clique,off,off,n/a,during the solve,none,49,41,210,114064,1.05,37.7,12.7,miplib_main_approaches
+cover,off,off,n/a,during the solve,none,40,50,272,78874,1.11,256,40.2,miplib_main
+gmi,off,off,n/a,before the solve,none,39,51,304,56361,12.6,388,2.03,miplib_main
+gmi+cover,off,off,n/a,before and during,none,30,60,379,42238,12.6,632,24.7,miplib_main
