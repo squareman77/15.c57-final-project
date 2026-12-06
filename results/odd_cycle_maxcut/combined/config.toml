@@ -1,0 +1,70 @@
+# Odd-cycle separation for Max-Cut: stock Gurobi vs. Gurobi plus the classical separator vs.
+# Gurobi plus the two-case separator, root node only (156 runs).
+# Download the instances first:
+#   python run.py fetch-biqmac pm1s_80.0 pm1s_80.1 w01_100.0 w01_100.1 pm1s_100.0 pw01_100.0 t2g20_5555 t2g20_6666 t3g6_5555 t3g6_6666
+#   python run.py fetch-miplib toll-like tanglegram6 tanglegram4
+#   python run.py bench configs/odd_cycle_maxcut.toml       # the benchmark
+#   python run.py replay configs/odd_cycle_maxcut.toml      # both separators on identical root LP points
+#
+# Three instance groups, reported separately (the summary has a table per scenario label):
+# * biqmac_sparse: random graphs of the Biq Mac Library with 80-100 vertices and edge density
+#   0.1 (weights +-1, 1..10 or -10..10);
+# * biqmac_ising: Biq Mac's toroidal-grid spin glasses with Gaussian weights, 20 x 20 (2D)
+#   and 6 x 6 x 6 (3D). The smaller grids of the library solve in well under a second.
+#   Both Biq Mac groups are built into the full form (y = XOR, four linking rows per edge),
+#   the setting the separators are made for; the two-case separator uses both of its cases.
+# * miplib_maxcut: the three Max-Cut instances of the MIPLIB 2017 collection (Balanced
+#   Subgraph on a signed graph). They are in a one-sided form: a binary z per edge with
+#   z >= XOR or z >= 1 - XOR, and up to 2,078 parallel edges on one vertex pair. Every edge
+#   has a single role, the only odd-cycle inequalities are "sum of z over an unbalanced
+#   cycle >= 1", and the two-case separator runs its Case A alone.
+# Shared benchmark settings (README): everything is as in configs/miplib_main.toml except the
+# instances (the separators find no linking rows in the 30 shared instances and stay inert
+# there) and the arms, which keep Gurobi's own cuts and presolve on because the question is
+# what the separators add to stock Gurobi.
+
+name = "odd_cycle_maxcut"
+description = "Max-Cut instances of the Biq Mac Library and of MIPLIB: root-node odd-cycle separation, classical vs. two-case, with Gurobi's own cuts and presolve on."
+
+strategies = ["backend", "backend_precrush", "backend+odd_cycle_classical", "backend+odd_cycle_two_case"]
+branching = ["default"]
+seeds = [0, 1, 2]
+time_limit = 600
+baseline = "backend"
+reference = "backend"
+
+[solver]                        # identical in every arm
+Threads = 1
+MIPGap = 1e-4
+
+[cut_options]                   # identical in both separator arms
+node_cuts_until = 0             # callback separates at the root node only
+max_cuts_per_round = 50         # cuts kept per callback, most violated first
+
+# The separator arms need PreCrush = 1 (the harness sets it whenever user cuts are added to a
+# run with presolve). This arm is stock Gurobi with that one parameter, to show its effect.
+[variants.backend_precrush]
+cuts = "backend"
+solver = { PreCrush = 1 }
+
+# Two-case without its label-flip refinement. Not a benchmark arm; replay it with
+#   python run.py replay configs/odd_cycle_maxcut.toml --strategies backend+odd_cycle_classical \
+#       backend+odd_cycle_two_case two_case_no_flips
+[variants.two_case_no_flips]
+cuts = "backend+odd_cycle_two_case"
+generator_args = { odd_cycle_two_case = { local_flips = false } }
+
+[[scenarios]]                   # Biq Mac, rudy graphs of density 0.1
+family = "biqmac"
+label = "biqmac_sparse"
+names = ["pm1s_80.0", "pm1s_80.1", "w01_100.0", "w01_100.1", "pm1s_100.0", "pw01_100.0"]
+
+[[scenarios]]                   # Biq Mac, toroidal-grid Ising instances
+family = "biqmac"
+label = "biqmac_ising"
+names = ["t2g20_5555", "t2g20_6666", "t3g6_5555", "t3g6_6666"]
+
+[[scenarios]]                   # MIPLIB 2017: Balanced Subgraph (one-sided form, parallel edges)
+family = "miplib"
+label = "miplib_maxcut"
+names = ["toll-like", "tanglegram6", "tanglegram4"]

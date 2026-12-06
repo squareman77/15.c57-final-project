@@ -1,0 +1,28 @@
+{
+  "created": "2026-12-05T19:47:48-0500",
+  "branchcut": "0.2.0",
+  "solver": "gurobi",
+  "solver_version": "13.0.3",
+  "python": "3.12.3",
+  "platform": "Linux-4.18.0-553.147.1.el8_10.x86_64-x86_64-with-glibc2.28",
+  "git_commit": "001aff1aeb1a263e70eba9220ba2207111e9ca5f",
+  "git_dirty": false,
+  "approaches": {
+    "default": {
+      "origin": "gurobi",
+      "sha256": null
+    },
+    "odd_cycle_classical": {
+      "origin": "approaches/odd_cycle.py",
+      "sha256": "c37922b540a8dba5"
+    },
+    "odd_cycle_two_case": {
+      "origin": "approaches/odd_cycle.py",
+      "sha256": "c37922b540a8dba5"
+    }
+  },
+  "recording_seed": 0,
+  "lp_rounds": 60,
+  "repeats": 2,
+  "points_from": null
+}
